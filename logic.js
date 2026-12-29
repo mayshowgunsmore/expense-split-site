@@ -3,7 +3,9 @@
    一筆帳（entry）：
      kind     'expense' 支出｜'income' 收入（退款、退押金）｜'transfer' 轉帳（還錢）
      amount   金額（這筆的幣別）
-     currency 幣別；rate＝1 單位這個幣別等於多少主幣別（同幣別是 1）
+     currency 幣別（內建代碼如 USD，或群組的自訂幣別名稱）；rate＝1 單位這個幣別等於多少主幣別（同幣別是 1，只給人看）
+     base     主幣別金額（外幣帳才有，自己填或用匯率算出來）；有 base 就以 base 為準，沒有才用 amount × rate（v1.0 的舊帳）
+     bc       記這筆時的群組主幣別；跟現在的主幣別不同＝主幣別改過、這筆沒換算到，畫面會提醒
      payers   { 成員編號: 付了多少（這筆的幣別） }；收入是「誰收到」；轉帳是「誰付出」
      split    { mode: 'shares' 份數｜'exact' 金額｜'percent' 百分比, parts: { 成員編號: 數字 } }；轉帳是「誰收到」（exact）
    結餘（balance）：正數＝別人欠他，負數＝他欠別人。 */
@@ -45,7 +47,8 @@
     return out.map(x => x * sign);
   }
 
-  const baseCents = e => Math.round(num(e.amount) * (e.currency && e.rate ? num(e.rate) : 1) * 100);
+  const hasBase = e => e.base != null && e.base !== '';
+  const baseCents = e => hasBase(e) ? Math.round(num(e.base) * 100) : Math.round(num(e.amount) * (e.currency && e.rate ? num(e.rate) : 1) * 100);
   const keysOf = o => Object.keys(o || {}).filter(k => num(o[k]) > 0);
 
   /* 檢查一筆帳，回傳錯誤說明；沒問題回傳空字串 */
@@ -54,7 +57,8 @@
     const amt = parseAmount(e.amount);
     if (!(amt > 0)) return '金額要大於 0';
     if (amt > 1e10) return '金額太大';
-    if (e.currency && !(num(e.rate) > 0)) return '匯率要大於 0';
+    if (hasBase(e)) { if (!(num(e.base) > 0)) return '主幣別金額要大於 0'; }
+    else if (e.currency && !(num(e.rate) > 0)) return '匯率要大於 0';
     const ok = id => !people || people.some(p => p.id === id);
     const payers = keysOf(e.payers);
     if (!payers.length) return e.kind === 'income' ? '要選誰收到錢' : '要選誰付錢';
@@ -162,10 +166,56 @@
     return o;
   }
 
-  /* 主幣別換算：er-api 回傳「1 主幣別＝多少某幣別」，這裡要「1 某幣別＝多少主幣別」 */
-  function rateFrom(table, cur) {
-    const x = table && table[cur];
-    return x > 0 ? Math.round((1 / x) * 1e8) / 1e8 : null;
+  /* 匯率和主幣別金額互算（匯率都是自己填，不上網抓）：匯率最多 6 位小數，主幣別金額到 2 位 */
+  const round6 = x => Math.round(x * 1e6) / 1e6;
+  const baseOf = (amount, rate) => { const a = num(amount), r = num(rate); return a > 0 && r > 0 ? round2(a * r) : null; };
+  const rateOf = (amount, base) => { const a = num(amount), b = num(base); return a > 0 && b > 0 ? round6(b / a) : null; };
+
+  /* 幣別清單：內建的加上群組的自訂幣別（自訂的代碼就是名稱）；extra 是清單外但要顯示的（例如已刪掉、舊帳還在用的） */
+  const BUILTIN = new Set(CURRENCIES.map(c => c[0]));
+  function curList(curs, extra) {
+    const out = CURRENCIES.slice(), seen = new Set(BUILTIN);
+    for (const c of [...(curs || []), ...(extra || [])]) if (c && !seen.has(c)) { seen.add(c); out.push([c, '自訂']); }
+    return out;
+  }
+  const curLabel = c => CUR_NAME[c] || c;
+  /* 自訂幣別名稱：1～10 個字，不能跟內建代碼或已有的重複；回傳錯誤說明，沒問題回傳空字串 */
+  function curNameErr(name, curs) {
+    const n = (name || '').trim();
+    if (!n) return '要填名稱';
+    if ([...n].length > 10) return '名稱最多 10 個字';
+    if (n.startsWith('__')) return '名稱不能用 __ 開頭';
+    if (BUILTIN.has(n.toUpperCase()) || Object.values(CUR_NAME).includes(n)) return '這是內建的幣別，直接選就好';
+    if ((curs || []).includes(n)) return '已經有這個幣別';
+    return '';
+  }
+
+  /* 預設匯率：這個群組最近一筆同幣別、而且是用現在主幣別記的帳的匯率；沒有回傳 null */
+  function lastRate(entries, cur, main) {
+    let best = null;
+    for (const e of entries || []) {
+      if (e.deleted || e.currency !== cur || cur === main || (e.bc && e.bc !== main)) continue;
+      const r = hasBase(e) ? rateOf(e.amount, e.base) : num(e.rate);
+      if (!(r > 0)) continue;
+      if (!best || byDate(e, best[0]) < 0) best = [e, r];
+    }
+    return best ? best[1] : null;
+  }
+
+  /* 改主幣別：1 舊主幣別＝k 新主幣別，每筆帳的主幣別金額乘上 k（原幣金額不動）。
+     用新主幣別記的帳直接用原金額、匯率 1。回傳 [[帳目編號, 新的整筆資料], …] */
+  function rebase(entries, oldCur, newCur, k) {
+    const out = [];
+    for (const e of entries || []) {
+      if (e.deleted) continue;
+      const { id, updatedAt, ...o } = e;
+      const c = o.currency || oldCur;
+      if (c === newCur) { delete o.base; o.currency = newCur; o.rate = 1; }
+      else { const b = round2(baseCents(e) / 100 * num(k)); o.currency = c; o.base = b; o.rate = rateOf(o.amount, b) || 0; }
+      o.bc = newCur;
+      out.push([id, o]);
+    }
+    return out;
   }
 
   /* 幣別的小數位數（日圓、韓元等沒有小數） */
@@ -197,7 +247,7 @@
   /* 帳目排序：日期新的在前，同一天後記的在前 */
   const byDate = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.at || 0) - (a.at || 0);
 
-  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, baseCents, check, effect, balances, settle, nextPayer, stats, defaultParts, rateFrom, decOf, money, plain, isDate, newId, byDate, round2 };
+  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, hasBase, baseCents, check, effect, balances, settle, nextPayer, stats, defaultParts, baseOf, rateOf, round6, curList, curLabel, curNameErr, lastRate, rebase, decOf, money, plain, isDate, newId, byDate, round2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = L;
   root.L = L;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -4,7 +4,7 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.0.2';
+  const VERSION = '1.1.0';
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -125,7 +125,7 @@
     else if (S.localCount() && localStorage.getItem('es-move-skip') !== '1') h += '<div class="card"><b>這台裝置有 ' + S.localCount() + ' 個本機模式的群組</b><p class="muted small">要搬進你的帳號嗎？搬完你就是那些群組的管理員，可以邀請別人。</p><div class="row"><button class="btn primary sm" data-act="move-local">搬進帳號</button><button class="btn sm" data-act="skip-move">不用了</button></div></div>';
     h += '<div class="card"><div class="row"><h2 class="grow">我的群組</h2><button class="btn primary sm" data-act="new-group">＋ 新群組</button></div>';
     if (!st.groups.length) h += '<p class="muted">還沒有群組。按「新群組」開始，一趟旅行、一個房子或一個社團各開一個。</p>';
-    else h += '<ul class="list">' + st.groups.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).map(g => '<li class="tap" data-act="open" data-id="' + esc(g.id) + '"><div class="ico">' + esc((g.name || '?').slice(0, 1)) + '</div><div class="grow">' + esc(g.name) + '<div class="muted small">' + esc(L.CUR_NAME[g.currency] || g.currency) + (g.access && g.access[meId()] === 'admin' && !S.local ? '・管理員' : '') + '</div></div><span class="muted">›</span></li>').join('') + '</ul>';
+    else h += '<ul class="list">' + st.groups.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).map(g => '<li class="tap" data-act="open" data-id="' + esc(g.id) + '"><div class="ico">' + esc((g.name || '?').slice(0, 1)) + '</div><div class="grow">' + esc(g.name) + '<div class="muted small">' + esc(L.curLabel(g.currency)) + (g.access && g.access[meId()] === 'admin' && !S.local ? '・管理員' : '') + '</div></div><span class="muted">›</span></li>').join('') + '</ul>';
     return h + '</div><p class="muted small" style="text-align:center">分得清 v' + VERSION + '</p>';
   }
 
@@ -159,7 +159,8 @@
     else if (e.kind === 'income') { icon = '<div class="ico in">＋</div>'; title = e.title || '收入'; sub = who.map(pname).join('、') + ' 收到'; }
     else { icon = '<div class="ico">' + esc(catName(e.cat).slice(0, 1)) + '</div>'; title = e.title || catName(e.cat); sub = who.map(pname).join('、') + ' 付'; }
     const orig = e.currency && e.currency !== c ? '<div class="muted small">' + L.plain(e.amount, e.currency) + ' ' + esc(e.currency) + '</div>' : '';
-    return '<li class="tap" data-act="edit" data-id="' + esc(e.id) + '">' + icon + '<div class="grow"><div>' + esc(title) + (bad ? ' <span class="pill warn">要修正</span>' : '') + '</div><div class="muted small">' + esc(sub) + '</div></div>'
+    const stale = e.bc && e.bc !== c;
+    return '<li class="tap" data-act="edit" data-id="' + esc(e.id) + '">' + icon + '<div class="grow"><div>' + esc(title) + (bad ? ' <span class="pill warn">要修正</span>' : stale ? ' <span class="pill warn">要確認匯率</span>' : '') + '</div><div class="muted small">' + esc(sub) + '</div></div>'
       + '<div class="amt"><div>' + L.money(L.baseCents(e), c) + '</div>' + orig + (ef ? '<div class="small ' + (ef > 0 ? 'pos' : 'neg') + '">我 ' + L.money(ef, c, true) + '</div>' : '') + '</div></li>';
   }
   /* 還沒對上名字的人：選名字或新增自己 */
@@ -178,7 +179,8 @@
   /* 結算分頁 */
   function settleHtml() {
     const d = D(), c = cur(), bal = L.balances(d.entries, d.allPeople), tr = L.settle(bal, d.people.map(p => p.id));
-    let h = '<div class="card"><h2>每個人的結餘</h2><ul class="list">';
+    let h = '<div class="card row"><div class="grow muted small">明細、每人結餘、轉帳建議、分類統計</div><button class="btn sm" data-act="excel">匯出 Excel</button></div>';
+    h += '<div class="card"><h2>每個人的結餘</h2><ul class="list">';
     for (const p of d.people) { const b = bal[p.id] || 0; h += '<li><div class="grow">' + esc(p.name) + (p.uid && p.uid === meId() ? ' <span class="pill">我</span>' : '') + '</div><div class="amt ' + (b > 0 ? 'pos' : b < 0 ? 'neg' : '') + '">' + L.money(b, c, true) + '</div></li>'; }
     const gone = d.allPeople.filter(p => p.deleted && bal[p.id]);
     for (const p of gone) h += '<li><div class="grow">' + esc(p.name) + ' <span class="pill warn">已刪除</span></div><div class="amt">' + L.money(bal[p.id], c, true) + '</div></li>';
@@ -192,7 +194,7 @@
   /* 統計分頁 */
   function statsHtml() {
     const d = D(), c = cur(), s = L.stats(d.entries, d.allPeople), y = x => L.money(x, c);
-    let h = '<div class="card"><div class="two"><div><div class="muted small">總支出</div><div class="big">' + y(s.spend) + '</div></div><div><div class="muted small">收入（退款等）</div><div class="big">' + y(s.income) + '</div></div></div><p class="muted small">單位：' + esc(L.CUR_NAME[c] || c) + '；外幣用記帳當時的匯率換算。</p></div>';
+    let h = '<div class="card"><div class="two"><div><div class="muted small">總支出</div><div class="big">' + y(s.spend) + '</div></div><div><div class="muted small">收入（退款等）</div><div class="big">' + y(s.income) + '</div></div></div><p class="muted small">單位：' + esc(L.curLabel(c)) + '；外幣照記帳時填的匯率換算。</p></div>';
     h += '<div class="card"><h2>每個人</h2><table class="t"><tr><th>成員</th><th>付出</th><th>分攤</th><th>結餘</th></tr>';
     const bal = L.balances(d.entries, d.allPeople);
     for (const p of d.people) { const r = s.per[p.id] || { paid: 0, used: 0 }, b = bal[p.id] || 0; h += '<tr><td>' + esc(p.name) + '</td><td>' + y(r.paid) + '</td><td>' + y(r.used - (r.back || 0)) + '</td><td class="' + (b > 0 ? 'pos' : b < 0 ? 'neg' : '') + '">' + L.money(b, c, true) + '</td></tr>'; }
@@ -235,13 +237,17 @@
 
   /* 設定分頁 */
   function settingsHtml() {
-    const d = D(), g = d.group, adm = isAdmin(), locked = d.entries.length > 0;
+    const d = D(), g = d.group, adm = isAdmin(), curs = g.curs || [];
     let h = '<div class="card"><h2>群組</h2>';
     h += '<label class="f"><span>名稱</span><input type="text" id="g-name" maxlength="60" value="' + esc(g.name) + '"' + (adm ? '' : ' disabled') + '></label>';
-    h += '<label class="f"><span>主幣別（結算用）</span><select id="g-cur"' + (adm && !locked ? '' : ' disabled') + '>' + L.CURRENCIES.map(([k, n]) => '<option value="' + k + '"' + (k === g.currency ? ' selected' : '') + '>' + n + ' ' + k + '</option>').join('') + '</select></label>';
-    if (locked) h += '<p class="muted small">已經有帳目，主幣別不能改（每筆外幣都照當時的匯率換成主幣別）。</p>';
+    h += '<label class="f"><span>主幣別（結算用）</span><select id="g-cur"' + (adm ? '' : ' disabled') + '>' + curOptions(curs, g.currency, [g.currency]) + '</select></label>';
+    if (d.entries.length) h += '<p class="muted small">已經有帳目時改主幣別，要填一個換算匯率，每筆帳都照它換成新的主幣別（原幣金額不變）。</p>';
     if (adm) h += '<button class="btn primary" data-act="save-group">儲存</button>';
-    else h += '<p class="muted small">只有管理員能改名稱。</p>';
+    else h += '<p class="muted small">只有管理員能改名稱和主幣別。</p>';
+    h += '</div>';
+    h += '<div class="card"><div class="row"><h2 class="grow">自訂幣別</h2><button class="btn sm primary" data-act="cur-add">＋ 新增</button></div>';
+    if (!curs.length) h += '<p class="muted small">內建幣別沒有的（例如點數、代幣），可以在這裡新增，記帳時就能選。</p>';
+    else h += '<ul class="list">' + curs.map((c, i) => '<li><div class="grow">' + esc(c) + (c === g.currency ? ' <span class="pill">主幣別</span>' : '') + '</div><button class="btn sm" data-act="cur-del" data-i="' + i + '">刪除</button></li>').join('') + '</ul><p class="muted small">刪掉只是從選單拿掉，已經記的帳照樣顯示原本的名稱。</p>';
     h += '</div>';
     const cats = g.cats || [];
     h += '<div class="card"><div class="row"><h2 class="grow">支出分類</h2><button class="btn sm primary" data-act="cat-add">＋ 新增</button></div><ul class="list">'
@@ -251,29 +257,29 @@
     h += '<div class="card"><h2>其他</h2>';
     if (!S.local && g.owner !== meId()) h += '<button class="btn block" data-act="leave">離開這個群組</button>';
     if (adm) h += '<button class="btn danger block" data-act="drop-group" style="margin-top:8px">刪除這個群組</button>';
-    return h + '<p class="muted small">分得清 v' + VERSION + '・匯率來源 <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">ExchangeRate-API</a></p></div>';
+    return h + '<p class="muted small">分得清 v' + VERSION + '</p></div>';
+  }
+  /* 幣別選項：內建＋自訂；extra＝清單外但要顯示的；withNew＝最後加「＋自訂幣別」 */
+  function curOptions(curs, sel, extra, withNew) {
+    return L.curList(curs, extra).map(([k, n]) => '<option value="' + esc(k) + '"' + (k === sel ? ' selected' : '') + '>' + esc(n === '自訂' ? k + '（自訂）' : k + ' ' + n) + '</option>').join('')
+      + (withNew ? '<option value="__new"' + (sel === '__new' ? ' selected' : '') + '>＋ 自訂幣別…</option>' : '');
   }
 
   /* ---------- 記一筆 ---------- */
-  const RATES = 'es-rates:';
-  async function getRate(base, curr) {
-    if (base === curr) return 1;
-    let c = null; try { c = JSON.parse(localStorage.getItem(RATES + base) || 'null'); } catch { }
-    if (c && Date.now() - c.at < 12 * 3600e3) return L.rateFrom(c.rates, curr);
-    try {
-      const r = await fetch('https://open.er-api.com/v6/latest/' + encodeURIComponent(base));
-      const j = await r.json();
-      if (j && j.result === 'success' && j.rates) { localStorage.setItem(RATES + base, JSON.stringify({ at: Date.now(), rates: j.rates })); return L.rateFrom(j.rates, curr); }
-    } catch { }
-    return c ? L.rateFrom(c.rates, curr) : null;
-  }
-
   function editEntry(id, preset) {
     const d = D(), c = cur(), people = d.people, old = id ? d.entries.find(e => e.id === id) : null;
     if (!people.length) return toast('先到「成員」加入一起分帳的人');
     const mine = mePerson(), first = (mine || people[0]).id;
     const e = old ? JSON.parse(JSON.stringify(old)) : Object.assign({ kind: 'expense', title: '', amount: '', currency: c, rate: 1, date: today(), cat: ((d.group.cats || [])[0] || {}).id || '', payers: { [first]: '' }, split: { mode: 'shares', parts: L.defaultParts(people) }, note: '' }, preset || {});
     if (!e.currency) e.currency = c;
+    // 外幣：匯率（e.rate）和主幣別金額（e.base）兩格，填一格算另一格；src＝最後填的是哪一格，改金額時另一格跟著算
+    let src = old && L.hasBase(old) ? 'base' : 'rate', newCur = false;
+    const added = [];
+    if (e.currency !== c) { if (!L.hasBase(e)) e.base = L.baseOf(e.amount, e.rate) || ''; }
+    else e.base = '';
+    const stale = old && old.bc && old.bc !== c;
+    // 舊主幣別時記的外幣帳：兩格清空，要重填才存得了
+    if (stale && e.currency !== c) { e.rate = ''; e.base = ''; src = 'rate'; }
     let multi = Object.keys(e.payers || {}).filter(k => L.num(e.payers[k]) > 0).length > 1;
     // 已刪除的成員還在這筆帳裡的，也要列出來
     const rows = people.slice();
@@ -282,7 +288,7 @@
     const el = sheet('<div id="ee"></div>');
     const box = el.querySelector('#ee');
     const kindSeg = () => '<div class="seg" role="tablist">' + Object.entries(L.KINDS).map(([k, n]) => '<button data-k="' + k + '" class="' + (e.kind === k ? 'on' : '') + '">' + n + '</button>').join('') + '</div>';
-    const curSel = () => '<select id="e-cur">' + L.CURRENCIES.map(([k, n]) => '<option value="' + k + '"' + (k === e.currency ? ' selected' : '') + '>' + k + ' ' + n + '</option>').join('') + '</select>';
+    const curSel = () => '<select id="e-cur">' + curOptions([...((D().group || d.group).curs || []), ...added], newCur ? '__new' : e.currency, [e.currency, c], true) + '</select>';
     const pOpt = (sel) => rows.map(p => '<option value="' + esc(p.id) + '"' + (p.id === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
 
     function draw() {
@@ -290,8 +296,13 @@
       let h = '<h2>' + (old ? '修改' : '記一筆') + '</h2>' + kindSeg();
       h += '<label class="f"><span>' + (isT ? '說明（可不填）' : e.kind === 'income' ? '項目（例如退押金）' : '項目') + '</span><input type="text" id="e-title" maxlength="100" value="' + esc(e.title) + '" placeholder="' + (isT ? '還錢' : e.kind === 'income' ? '退押金' : '晚餐') + '"></label>';
       h += '<div class="two"><label class="f"><span>金額</span><input type="text" id="e-amt" inputmode="decimal" value="' + esc(e.amount) + '" placeholder="0"></label><label class="f"><span>幣別</span>' + curSel() + '</label></div>';
-      if (e.currency !== c) h += '<label class="f"><span>匯率：1 ' + esc(e.currency) + ' ＝ ? ' + esc(c) + '（可改成刷卡的實際匯率）</span><input type="text" id="e-rate" inputmode="decimal" value="' + esc(e.rate || '') + '" placeholder="讀取中…"></label>'
-        + (amt > 0 && L.num(e.rate) > 0 ? '<p class="muted small">約 ' + L.money(L.baseCents(e), c) + ' ' + esc(c) + '・匯率來源 <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">ExchangeRate-API</a></p>' : '');
+      if (newCur) h += '<div class="two"><label class="f"><span>自訂幣別名稱（最多 10 個字）</span><input type="text" id="e-newcur" maxlength="10" placeholder="例如 點數"></label><label class="f"><span>&nbsp;</span><button class="btn" data-x="newcur">新增</button></label></div>';
+      else if (e.currency !== c) {
+        if (stale) h += '<div class="warnbox">這筆是主幣別還是 ' + esc(old.bc) + ' 的時候記的，沒換算到。請重填匯率或 ' + esc(c) + ' 金額再儲存。</div>';
+        h += '<div class="two"><label class="f"><span>匯率：1 ' + esc(e.currency) + ' ＝ ? ' + esc(c) + '</span><input type="text" id="e-rate" inputmode="decimal" value="' + esc(e.rate == null ? '' : e.rate) + '" placeholder="例如 30"></label>'
+          + '<label class="f"><span>' + esc(c) + ' 金額</span><input type="text" id="e-base" inputmode="decimal" value="' + esc(e.base == null ? '' : e.base) + '" placeholder="例如 3000"></label></div>'
+          + '<p class="muted small">填匯率或 ' + esc(c) + ' 金額其中一格，另一格會自動算；存檔以 ' + esc(c) + ' 金額為準（可以填刷卡帳單上的金額）。</p>';
+      }
       h += '<div class="two"><label class="f"><span>日期</span><input type="date" id="e-date" value="' + esc(e.date) + '"></label>';
       h += e.kind === 'expense' ? '<label class="f"><span>分類</span><select id="e-cat">' + (d.group.cats || []).map(x => '<option value="' + esc(x.id) + '"' + (x.id === e.cat ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '<option value=""' + (!e.cat ? ' selected' : '') + '>其他</option></select></label></div>' : '<div></div></div>';
       if (isT) {
@@ -329,17 +340,25 @@
       if (e.kind === 'transfer') return readTransfer();
       if (!multi) { const s = box.querySelector('#e-payer'); const k = s ? s.value : Object.keys(e.payers)[0] || first; e.payers = { [k]: e.amount }; }
     }
-    async function loadRate() {
-      if (e.currency === c) { e.rate = 1; return; }
-      const r = await getRate(c, e.currency);
-      if (r && box.isConnected) { e.rate = r; draw(); }
-      else if (box.isConnected) { const er = box.querySelector('#e-err'); if (er) er.textContent = '讀不到匯率（可能沒網路），請自己填。'; const ri = box.querySelector('#e-rate'); if (ri) ri.placeholder = '例如 0.21'; }
+    /* 匯率、主幣別金額互算：依最後填的那格算另一格，直接改另一格的輸入框，不重畫（游標不會跳） */
+    function syncFx() {
+      if (e.currency === c || newCur) return;
+      const set = (sel, v) => { const i = box.querySelector(sel); if (i && document.activeElement !== i) i.value = v; };
+      if (src === 'rate') { const b = L.baseOf(e.amount, e.rate); e.base = b == null ? '' : b; set('#e-base', e.base); }
+      else { const r = L.rateOf(e.amount, e.base); e.rate = r == null ? '' : r; set('#e-rate', e.rate); }
+    }
+    function pickCur(v) {
+      e.currency = v; newCur = false;
+      if (v === c) { e.rate = 1; e.base = ''; }
+      else { e.rate = L.lastRate(D().entries, v, c) || ''; e.base = ''; src = 'rate'; syncFx(); }
+      draw();
     }
     box.addEventListener('input', ev => {
       const t = ev.target;
       if (t.id === 'e-title') e.title = t.value;
-      else if (t.id === 'e-amt') { e.amount = t.value; fixSingle(); redrawSoon(); }
-      else if (t.id === 'e-rate') { e.rate = t.value; redrawSoon(); }
+      else if (t.id === 'e-amt') { e.amount = t.value; fixSingle(); syncFx(); redrawSoon(); }
+      else if (t.id === 'e-rate') { e.rate = t.value; src = 'rate'; syncFx(); }
+      else if (t.id === 'e-base') { e.base = t.value; src = 'base'; syncFx(); }
       else if (t.id === 'e-note') e.note = t.value;
       else if (t.dataset.pay) { e.payers[t.dataset.pay] = t.value; }
       else if (t.dataset.part) { e.split.parts[t.dataset.part] = t.value; redrawSoon(); }
@@ -348,7 +367,7 @@
     const redrawSoon = () => { clearTimeout(rt); rt = setTimeout(draw, 500); };
     box.addEventListener('change', ev => {
       const t = ev.target;
-      if (t.id === 'e-cur') { e.currency = t.value; e.rate = t.value === c ? 1 : ''; draw(); loadRate(); }
+      if (t.id === 'e-cur') { if (t.value === '__new') { newCur = true; draw(); const i = box.querySelector('#e-newcur'); if (i) i.focus(); } else pickCur(t.value); }
       else if (t.id === 'e-date') e.date = t.value;
       else if (t.id === 'e-cat') e.cat = t.value;
       else if (t.id === 'e-payer') { e.payers = { [t.value]: e.amount }; }
@@ -378,6 +397,13 @@
         multi = !multi;
         if (!multi) { const k = Object.keys(e.payers).find(x => L.num(e.payers[x]) > 0) || first; e.payers = { [k]: e.amount }; }
         draw();
+      } else if (b.dataset.x === 'newcur') {
+        const g = D().group || d.group, curs = [...(g.curs || []), ...added.filter(x => !(g.curs || []).includes(x))], name = (box.querySelector('#e-newcur').value || '').trim();
+        const err = L.curNameErr(name, curs);
+        if (err) { box.querySelector('#e-err').textContent = err; return; }
+        if (curs.length >= 30) { box.querySelector('#e-err').textContent = '自訂幣別最多 30 個'; return; }
+        try { await run(S.saveGroup(st.gid, { curs: [...curs, name] })); } catch { return; }
+        added.push(name); box.querySelector('#e-err').textContent = ''; pickCur(name);
       } else if (b.dataset.x === 'cancel') closeSheet();
       else if (b.dataset.x === 'del') {
         closeSheet();
@@ -386,7 +412,14 @@
       } else if (b.dataset.x === 'save') {
         fixSingle();
         const out = { kind: e.kind, title: (e.title || '').trim(), amount: L.parseAmount(e.amount), date: L.isDate(e.date) ? e.date : today(), note: (e.note || '').trim(), at: old ? old.at || Date.now() : Date.now(), by: meId() };
-        if (e.currency !== c) { out.currency = e.currency; out.rate = L.parseAmount(e.rate); } else { out.currency = c; out.rate = 1; }
+        if (newCur) { box.querySelector('#e-err').textContent = '先按「新增」加入自訂幣別，或選別的幣別'; return; }
+        if (e.currency !== c) {
+          const amt = L.parseAmount(e.amount), base = L.num(e.base) > 0 ? L.round2(L.num(e.base)) : L.baseOf(amt, e.rate);
+          if (amt > 0 && !(base > 0)) { box.querySelector('#e-err').textContent = '請填匯率或 ' + c + ' 金額'; return; }
+          out.currency = e.currency; out.base = base || 0;
+          out.rate = src === 'rate' && L.num(e.rate) > 0 && L.baseOf(amt, e.rate) === base ? L.round6(L.num(e.rate)) : (L.rateOf(amt, base) || 0);
+        } else { out.currency = c; out.rate = 1; }
+        out.bc = c;
         const num = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, L.parseAmount(v)]).filter(([, v]) => v > 0));
         out.payers = num(e.payers);
         out.split = { mode: e.kind === 'transfer' ? 'exact' : e.split.mode, parts: num(e.split.parts) };
@@ -400,7 +433,6 @@
       }
     });
     draw();
-    if (e.currency !== c && !L.num(e.rate)) loadRate();
     if (!old) setTimeout(() => { const a = box.querySelector('#e-amt'); if (a) a.focus(); }, 50);
   }
 
@@ -436,7 +468,8 @@
   function newGroup() {
     const el = sheet('<h2>新群組</h2><label class="f"><span>群組名稱</span><input type="text" id="n-name" maxlength="60" placeholder="例如 東京五天、302 室友"></label>'
       + '<label class="f"><span>你的名字（在這個群組裡顯示）</span><input type="text" id="n-me" maxlength="40" value="' + esc(S.local ? '' : S.me().name) + '" placeholder="例如 小明"></label>'
-      + '<label class="f"><span>主幣別（結算用，記了帳就不能改）</span><select id="n-cur">' + L.CURRENCIES.map(([k, n]) => '<option value="' + k + '">' + n + ' ' + k + '</option>').join('') + '</select></label>'
+      + '<label class="f"><span>主幣別（結算用，之後可以在設定改）</span><select id="n-cur">' + curOptions([], 'TWD', null, true) + '</select></label>'
+      + '<label class="f hidden" id="n-newcur-f"><span>自訂幣別名稱（最多 10 個字）</span><input type="text" id="n-newcur" maxlength="10" placeholder="例如 點數"></label>'
       + '<div class="err" id="n-err"></div><div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn primary" data-x="ok">建立</button></div>');
     el.addEventListener('click', async ev => {
       const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
@@ -444,10 +477,18 @@
       const name = el.querySelector('#n-name').value.trim(), me = el.querySelector('#n-me').value.trim();
       if (!name) { el.querySelector('#n-err').textContent = '要填群組名稱'; return; }
       if (!me) { el.querySelector('#n-err').textContent = '要填你的名字'; return; }
+      let currency = el.querySelector('#n-cur').value, curs = [];
+      if (currency === '__new') {
+        currency = el.querySelector('#n-newcur').value.trim();
+        const err = L.curNameErr(currency, []);
+        if (err) { el.querySelector('#n-err').textContent = err; return; }
+        curs = [currency];
+      }
       ev.target.disabled = true;
-      try { const gid = await run(S.createGroup({ name, currency: el.querySelector('#n-cur').value, myName: me })); closeSheet(); go(gid, 'people'); toast('群組建好了，接著加入一起分帳的人'); }
+      try { const gid = await run(S.createGroup({ name, currency, myName: me, curs })); closeSheet(); go(gid, 'people'); toast('群組建好了，接著加入一起分帳的人'); }
       catch { ev.target.disabled = false; }
     });
+    el.querySelector('#n-cur').addEventListener('change', ev => { el.querySelector('#n-newcur-f').classList.toggle('hidden', ev.target.value !== '__new'); });
     setTimeout(() => el.querySelector('#n-name').focus(), 50);
   }
 
@@ -467,6 +508,42 @@
       closeSheet(); run(S.saveGroup(st.gid, { cats }), '已儲存');
     });
     setTimeout(() => el.querySelector('#c-name').focus(), 50);
+  }
+
+  function editCur() {
+    const g = D().group, curs = g.curs || [];
+    const el = sheet('<h2>新增自訂幣別</h2><label class="f"><span>名稱（最多 10 個字）</span><input type="text" id="cu-name" maxlength="10" placeholder="例如 點數、代幣"></label><p class="muted small">自訂幣別一律算到小數 2 位；記帳時選它，再填匯率或主幣別金額。</p><div class="err" id="cu-err"></div><div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn primary" data-x="save">新增</button></div>');
+    el.addEventListener('click', ev => {
+      const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
+      if (x === 'cancel') return closeSheet();
+      const name = el.querySelector('#cu-name').value.trim(), err = L.curNameErr(name, curs);
+      if (err) { el.querySelector('#cu-err').textContent = err; return; }
+      if (curs.length >= 30) { el.querySelector('#cu-err').textContent = '自訂幣別最多 30 個'; return; }
+      closeSheet(); run(S.saveGroup(st.gid, { curs: [...curs, name] }), '已新增');
+    });
+    setTimeout(() => el.querySelector('#cu-name').focus(), 50);
+  }
+
+  /* 有帳目時改主幣別：管理員填「1 舊主幣別＝? 新主幣別」，每筆帳照它換算 */
+  function rebaseSheet(name, to) {
+    const d = D(), from = d.group.currency, n = d.entries.length;
+    const r = L.lastRate(d.entries, to, from), guess = r ? L.round6(1 / r) : '';
+    const el = sheet('<h2>主幣別改成 ' + esc(to) + '</h2><p>' + n + ' 筆帳會照下面的匯率，從 ' + esc(from) + ' 換成 ' + esc(to) + '。原幣金額不變；用 ' + esc(to) + ' 記的帳直接用原本的金額。</p>'
+      + '<label class="f"><span>匯率：1 ' + esc(from) + ' ＝ ? ' + esc(to) + '</span><input type="text" id="rb-rate" inputmode="decimal" value="' + esc(guess) + '" placeholder="例如 4.8"></label>'
+      + (guess ? '<p class="muted small">先帶入最近一筆 ' + esc(to) + ' 帳的匯率，可以改。</p>' : '')
+      + '<p class="muted small">換算時請其他人先別記帳；萬一有人離線時記了，那筆會標「要確認匯率」。</p>'
+      + '<div class="err" id="rb-err"></div><div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn primary" data-x="ok">換算並儲存</button></div>');
+    el.addEventListener('click', async ev => {
+      const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
+      if (x === 'cancel') return closeSheet();
+      const k = L.parseAmount(el.querySelector('#rb-rate').value);
+      if (!(k > 0)) { el.querySelector('#rb-err').textContent = '匯率要大於 0'; return; }
+      ev.target.disabled = true;
+      const items = L.rebase(D().entries, from, to, k);
+      try { await run(S.rebase(st.gid, { name, currency: to }, items)); closeSheet(); toast('已換成 ' + to + '（' + items.length + ' 筆）'); }
+      catch { ev.target.disabled = false; }
+    });
+    setTimeout(() => { const i = el.querySelector('#rb-rate'); if (i) i.focus(); }, 50);
   }
 
   function roleSheet(u) {
@@ -552,8 +629,15 @@
       case 'save-group': {
         const name = $('#g-name').value.trim(), currency = $('#g-cur').value;
         if (!name) return toast('要填名稱');
-        const patch = { name }; if (!d.entries.length) patch.currency = currency;
-        run(S.saveGroup(st.gid, patch), '已儲存'); break;
+        if (currency === d.group.currency || !d.entries.length) { run(S.saveGroup(st.gid, { name, currency }), '已儲存'); break; }
+        rebaseSheet(name, currency); break;
+      }
+      case 'cur-add': editCur(); break;
+      case 'cur-del': {
+        const curs = (d.group.curs || []).slice(), i = +b.dataset.i, c = curs[i]; if (c == null) break;
+        if (c === d.group.currency) { toast('「' + c + '」是主幣別，先把主幣別換成別的再刪'); break; }
+        if (!(await confirmBox('刪除自訂幣別「' + c + '」？已經用它記的帳照樣顯示原本的名稱。', '刪除', true))) break;
+        curs.splice(i, 1); run(S.saveGroup(st.gid, { curs }), '已刪除'); break;
       }
       case 'cat-add': editCat(null); break;
       case 'cat-edit': editCat(+b.dataset.i); break;
@@ -563,10 +647,11 @@
         [cats[i], cats[j]] = [cats[j], cats[i]]; run(S.saveGroup(st.gid, { cats })); break;
       }
       case 'excel': {
+        const label = b.textContent;
         b.disabled = true; b.textContent = '準備中…';
         try { const f = await X.exportFile(d); download(f.name, f.blob); toast('已下載 ' + f.name); }
         catch (e) { toast(why(e)); }
-        b.disabled = false; b.textContent = '下載 Excel'; break;
+        b.disabled = false; b.textContent = label; break;
       }
       case 'leave': if (await confirmBox('離開「' + d.group.name + '」？之後要再加入，得請管理員給你新的邀請連結。', '離開', true)) { const p = mePerson(); if (p) await S.unlink(st.gid, p.id).catch(() => { }); await run(S.leave(st.gid), '已離開'); go(null); } break;
       case 'drop-group': if (await confirmBox('刪除「' + d.group.name + '」？所有成員都看不到這個群組了，刪了不能復原。建議先下載 Excel 留底。', '刪除群組', true)) { await run(S.dropGroup(st.gid), '已刪除'); go(null); } break;

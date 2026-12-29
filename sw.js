@@ -1,9 +1,9 @@
 /* 離線用：把網站檔案和 Firebase、Excel 元件存在手機上，沒網路也打得開。
    網站自己的檔案先試網路（有新版就用新版），連不上才用存著的；外部元件網址帶版號，存著的就直接用。
    第一次安裝馬上生效；之後的新版先等著，畫面上按「有新版，點這裡更新」才換（app.js 送 'skip'）。
-   Google 登入、Firestore 和匯率查詢都不經過這裡；帳目資料由 Firebase 自己存在手機上。
+   Google 登入和 Firestore 都不經過這裡；帳目資料由 Firebase 自己存在手機上。
    改了網站檔案要記得把 NAME 的版號加一，手機才會跳出更新提示。 */
-const NAME = 'es-1.0.2';
+const NAME = 'es-1.1.0';
 const FB = 'https://www.gstatic.com/firebasejs/13.5.1/';
 const OWN = ['./', 'index.html', 'firebase-config.js', 'logic.js', 'excel.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 const LIBS = ['firebase-app-compat.js', 'firebase-auth-compat.js', 'firebase-firestore-compat.js'].map(f => FB + f);

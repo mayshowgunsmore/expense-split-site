@@ -170,9 +170,9 @@ window.Store = (() => {
   }
   const gref = gid => fs.doc('groups/' + gid);
 
-  function createGroup({ name, currency, myName }) {
+  function createGroup({ name, currency, myName, curs }) {
     const gid = L.newId(20), m = me(), pid = L.newId(20), cats = L.DEFAULT_CATS.map((n, i) => ({ id: 'c' + i, name: n }));
-    const doc = { name, currency, cats, access: { [m.uid]: 'admin' }, names: { [m.uid]: m.name }, owner: m.uid, at: Date.now() };
+    const doc = { name, currency, cats, curs: curs || [], access: { [m.uid]: 'admin' }, names: { [m.uid]: m.name }, owner: m.uid, at: Date.now() };
     const person = { name: myName || m.name, share: 1, uid: m.uid, acct: m.name, order: 0, at: Date.now() };
     if (local) { lsave(db => { db.groups[gid] = { doc, people: { [pid]: person }, entries: {} }; }); return Promise.resolve(gid); }
     const p1 = gref(gid).set({ ...doc, updatedAt: stamp() });
@@ -194,6 +194,17 @@ window.Store = (() => {
     const ref = gref(gid).collection('entries').doc(eid);
     if (cur && cur.gid === gid) { if (obj) cur.entries.set(eid, { ...obj, id: eid }); else cur.entries.delete(eid); emitGroup(); }
     return settle(ref.set(obj ? { ...obj, updatedAt: stamp() } : { deleted: true, updatedAt: stamp() }));
+  }
+  /* 改主幣別：群組的主幣別和每一筆換算過的帳一起寫（一批最多 400 筆，群組放第一批） */
+  async function rebase(gid, patch, items) {
+    if (local) { lsave(db => { const g = db.groups[gid]; if (!g) return; Object.assign(g.doc, patch); for (const [eid, o] of items) g.entries[eid] = o; }); return; }
+    if (cur && cur.gid === gid) { for (const [eid, o] of items) cur.entries.set(eid, { ...o, id: eid }); emitGroup(); }
+    const all = [[gref(gid), { ...patch, updatedAt: stamp() }, true], ...items.map(([eid, o]) => [gref(gid).collection('entries').doc(eid), { ...o, updatedAt: stamp() }, false])];
+    for (let i = 0; i < all.length; i += 400) {
+      const b = fs.batch();
+      for (const [ref, o, isGroup] of all.slice(i, i + 400)) isGroup ? b.update(ref, o) : b.set(ref, o);
+      await settle(b.commit());
+    }
   }
   /* 管理員刪群組：只標記，資料留著 */
   function dropGroup(gid) {
@@ -289,7 +300,7 @@ window.Store = (() => {
   }
 
   return {
-    start, open, createGroup, saveGroup, savePerson, saveEntry, dropGroup, makeInvite, dropInvite, inviteInfo, join, claimByInvite,
+    start, open, createGroup, saveGroup, rebase, savePerson, saveEntry, dropGroup, makeInvite, dropInvite, inviteInfo, join, claimByInvite,
     requestClaim, approve, unlink, setRole, leave, moveLocal, signIn, signOut, enterLocal, leaveLocal, localCount, clearLocal,
     me, cloudReady, get local() { return local; }, get pending() { return waiting; }, group: gid => groups.get(gid)
   };
