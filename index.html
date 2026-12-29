@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://open.er-api.com https://cdn.jsdelivr.net https://www.gstatic.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'">
+<meta name="referrer" content="same-origin">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>分得清</title>
+<meta name="description" content="多人分帳：記帳、多幣別、結算、匯出 Excel">
+<meta name="theme-color" content="#0e6e63" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14201e" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="分得清">
+<style>
+:root{--bg:#f2f6f5;--card:#fff;--ink:#1c2826;--sub:#5d6f6b;--line:#dbe5e2;--brand:#0e6e63;--brand2:#e6f3f0;--hot:#f2705b;--pos:#0f8a4b;--neg:#c2412d;--warn:#a86200;--r:14px;--shadow:0 1px 3px rgba(20,40,36,.08),0 4px 14px rgba(20,40,36,.06)}
+@media (prefers-color-scheme:dark){:root{--bg:#101716;--card:#19221f;--ink:#e6eeec;--sub:#9db0ab;--line:#2b3734;--brand:#47b8a5;--brand2:#1d2f2b;--hot:#ff8a74;--pos:#4cc785;--neg:#ff8169;--warn:#f0b057;--shadow:none}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;-webkit-text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--brand)}
+header{position:sticky;top:0;z-index:5;background:var(--brand);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;display:flex;align-items:center;gap:8px;min-height:54px}
+@media (prefers-color-scheme:dark){header{background:#14201e;color:var(--ink);border-bottom:1px solid var(--line)}}
+header h1{font-size:18px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header button{background:none;border:0;color:inherit;font-size:15px;padding:6px 8px;border-radius:8px;cursor:pointer}
+header button:active{background:rgba(255,255,255,.15)}
+#sync{font-size:12px;opacity:.85}
+main{max-width:720px;margin:0 auto;padding:12px 12px calc(env(safe-area-inset-bottom) + 96px)}
+.card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:14px 16px;margin:0 0 12px;border:1px solid var(--line)}
+.card h2{font-size:16px;margin:0 0 8px}
+.muted{color:var(--sub);font-size:14px}
+.small{font-size:13px}
+.row{display:flex;align-items:center;gap:10px}
+.row>.grow{flex:1;min-width:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 14px;cursor:pointer;min-height:42px}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+@media (prefers-color-scheme:dark){.btn.primary{color:#0b1412}}
+.btn.danger{color:var(--neg);border-color:var(--neg)}
+.btn.block{width:100%}
+.btn.sm{min-height:34px;padding:5px 10px;font-size:14px}
+.btn:disabled{opacity:.5;cursor:default}
+.list{list-style:none;margin:0;padding:0}
+.list>li{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line)}
+.list>li:last-child{border-bottom:0}
+.list>li.tap{cursor:pointer}
+.ico{width:38px;height:38px;border-radius:12px;background:var(--brand2);color:var(--brand);display:flex;align-items:center;justify-content:center;font-weight:700;flex:none;font-size:15px}
+.ico.in{background:#e3f4ea;color:var(--pos)}.ico.tr{background:#fdeee9;color:var(--neg)}
+@media (prefers-color-scheme:dark){.ico.in{background:#1b3326}.ico.tr{background:#3a221d}}
+.amt{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.pos{color:var(--pos)}.neg{color:var(--neg)}
+.date-h{font-size:13px;color:var(--sub);margin:14px 4px 4px}
+.big{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;font-size:12px;border-radius:999px;padding:1px 8px;background:var(--brand2);color:var(--brand);margin-left:4px;vertical-align:middle}
+.pill.warn{background:#fff3de;color:var(--warn)}
+@media (prefers-color-scheme:dark){.pill.warn{background:#3a2c16}}
+nav.tabs{position:fixed;bottom:0;left:0;right:0;z-index:5;background:var(--card);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
+nav.tabs button{flex:1;background:none;border:0;padding:9px 0 10px;font-size:13px;color:var(--sub);cursor:pointer}
+nav.tabs button b{display:block;font-size:18px;line-height:1.1}
+nav.tabs button.on{color:var(--brand);font-weight:700}
+.fab{position:fixed;right:max(16px,calc(50% - 344px));bottom:calc(env(safe-area-inset-bottom) + 72px);z-index:6;background:var(--hot);color:#fff;border:0;border-radius:999px;padding:14px 20px;font-size:17px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.2);cursor:pointer}
+label.f{display:block;margin:10px 0}
+label.f>span{display:block;font-size:13px;color:var(--sub);margin-bottom:4px}
+input[type=text],input[type=date],select,textarea{width:100%;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 11px;min-height:42px}
+textarea{min-height:64px;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--brand);outline-offset:-1px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{flex:1;border:0;background:var(--card);padding:8px 4px;cursor:pointer;min-height:40px}
+.seg button.on{background:var(--brand);color:#fff;font-weight:700}
+@media (prefers-color-scheme:dark){.seg button.on{color:#0b1412}}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.split-row{display:grid;grid-template-columns:auto 1fr 92px 84px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.split-row input[type=text]{min-height:36px;padding:5px 8px;text-align:right}
+.split-row .amt{font-size:14px;color:var(--sub)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--brand)}
+.err{color:var(--neg);font-size:14px;min-height:1.4em;margin:6px 0}
+.sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--bg);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:14px 16px calc(env(safe-area-inset-bottom) + 18px)}
+@media (min-width:700px){.sheet-bg{align-items:center}.sheet{border-radius:18px}}
+.sheet h2{margin:2px 0 8px;font-size:18px}
+.sheet .actions{display:flex;gap:10px;margin-top:14px;position:sticky;bottom:0;background:var(--bg);padding-top:8px}
+.sheet .actions .btn{flex:1}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 140px);background:#1c2826;color:#fff;padding:10px 14px;border-radius:12px;z-index:30;display:none;gap:12px;align-items:center;max-width:92vw}
+#toast button{background:none;border:0;color:#7fe0cf;font-weight:700;cursor:pointer}
+table.t{width:100%;border-collapse:collapse;font-size:14px}
+table.t th,table.t td{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
+table.t th:first-child,table.t td:first-child{text-align:left}
+table.t th{color:var(--sub);font-weight:600;font-size:13px}
+.bar{height:6px;border-radius:3px;background:var(--brand);opacity:.75}
+.hero{text-align:center;padding:30px 10px 10px}
+.hero .logo{width:84px;height:84px;border-radius:22px}
+.hero h2{font-size:26px;margin:10px 0 4px}
+.warnbox{background:#fff3de;color:#6b4300;border-radius:12px;padding:10px 12px;font-size:14px;margin:10px 0}
+@media (prefers-color-scheme:dark){.warnbox{background:#3a2c16;color:#f3d29b}}
+#update{display:none;background:var(--hot);color:#fff;text-align:center;padding:8px;cursor:pointer;font-size:14px}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="update" role="button">有新版，點這裡更新</div>
+<header>
+  <button id="back" class="hidden" aria-label="回群組列表">‹ 返回</button>
+  <h1 id="title">分得清</h1>
+  <span id="sync"></span>
+  <button id="acct" class="hidden" aria-label="帳號">帳號</button>
+</header>
+<main id="view"><div class="hero"><p class="muted">載入中…</p></div></main>
+<nav class="tabs hidden" id="tabs">
+  <button data-tab="entries"><b>☰</b>帳目</button>
+  <button data-tab="settle"><b>⇄</b>結算</button>
+  <button data-tab="stats"><b>▥</b>統計</button>
+  <button data-tab="people"><b>☺</b>成員</button>
+  <button data-tab="settings"><b>⚙</b>設定</button>
+</nav>
+<button class="fab hidden" id="fab">＋ 記一筆</button>
+<div id="toast"><span id="toast-msg"></span><button id="toast-btn"></button></div>
+<div id="sheet-root"></div>
+<script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="logic.js"></script>
+<script src="excel.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

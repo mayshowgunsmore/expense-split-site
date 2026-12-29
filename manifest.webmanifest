@@ -1,0 +1,17 @@
+{
+  "name": "分得清",
+  "short_name": "分得清",
+  "description": "多人分帳：旅行、聚餐、室友、社團一起記帳，多幣別、結算、匯出 Excel。",
+  "lang": "zh-Hant-TW",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#0e6e63",
+  "background_color": "#f2f6f5",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
