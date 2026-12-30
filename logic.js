@@ -34,22 +34,29 @@
   }
   const num = v => { const n = parseAmount(v); return Number.isFinite(n) ? n : 0; };
 
-  /* 依比重把 total（整數）分給每個人：先按比例取整數，剩下的零頭給小數部分最大的（一樣大就給排前面的） */
-  function alloc(total, weights) {
+  /* 依比重把 total（整數）分給每個人：先按比例取整數，剩下的零頭給小數部分最大的；一樣大就從第 start 個人開始輪（沒給就從第一個） */
+  function alloc(total, weights, start) {
     const w = weights.map(x => (Number.isFinite(x) && x > 0 ? x : 0));
     const sum = w.reduce((a, b) => a + b, 0);
     if (!sum) return w.map(() => 0);
     const sign = total < 0 ? -1 : 1, T = Math.abs(total);
     const raw = w.map(x => (T * x) / sum), out = raw.map(Math.floor);
     let left = T - out.reduce((a, b) => a + b, 0);
-    const order = raw.map((x, i) => [x - Math.floor(x), i]).filter(([, i]) => w[i] > 0).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+    const n = w.length, turn = i => (i - (start || 0) % n + n) % n;
+    const order = raw.map((x, i) => [x - Math.floor(x), i]).filter(([, i]) => w[i] > 0).sort((a, b) => b[0] - a[0] || turn(a[1]) - turn(b[1]));
     for (let k = 0; left > 0 && order.length; k = (k + 1) % order.length, left--) out[order[k][1]]++;
     return out.map(x => x * sign);
   }
 
   const hasBase = e => e.base != null && e.base !== '';
-  const baseCents = e => hasBase(e) ? Math.round(num(e.base) * 100) : Math.round(num(e.amount) * (e.currency && e.rate ? num(e.rate) : 1) * 100);
-  const keysOf = o => Object.keys(o || {}).filter(k => num(o[k]) > 0);
+  /* 一筆帳是主幣別的幾分。cur＝主幣別；外幣換成台幣這類沒有小數的幣別時，四捨五入到元 */
+  function baseCents(e, cur) {
+    const c = hasBase(e) ? Math.round(num(e.base) * 100) : Math.round(num(e.amount) * (e.currency && e.rate ? num(e.rate) : 1) * 100);
+    return cur && NO_DEC.has(cur) && e.currency && e.currency !== cur ? Math.round(c / 100) * 100 || c : c;
+  }
+  // 照編號排序：每台裝置拿到的順序才會一樣，零頭不會這台給小明、那台給小華
+  const keysOf = o => Object.keys(o || {}).filter(k => num(o[k]) > 0).sort();
+  const hash = s => { let h = 2166136261; for (const c of String(s || '')) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 
   /* 檢查一筆帳，回傳錯誤說明；沒問題回傳空字串 */
   function check(e, people) {
@@ -81,25 +88,36 @@
   }
   const round2 = x => Math.round(x * 100) / 100;
 
+  /* 一筆帳怎麼分（單位：主幣別的分）。cur＝主幣別：台幣、日圓這類沒有小數的，每個人都分到整數元，
+     除不盡的 1 元照帳目編號輪流給，不會每次都是同一個人；自己指定的金額有小數就照填的算。
+     沒給 cur 就分到小數 2 位。 */
+  function cut(e, cur) {
+    const total = baseCents(e, cur), same = !e.currency || e.currency === cur, seed = cur ? hash(e.id) : 0, sp = e.split || {};
+    const go = (o, typed) => {
+      const k = keysOf(o), w = k.map(x => num(o[x]));
+      const whole = cur && NO_DEC.has(cur) && total % 100 === 0 && !(typed && same && w.some(x => !Number.isInteger(x)));
+      return [k, whole ? alloc(total / 100, w, seed).map(x => x * 100) : alloc(total, w, seed)];
+    };
+    const [pk, paid] = go(e.payers, true), [sk, used] = go(sp.parts, sp.mode === 'exact');
+    return { total, pk, paid, sk, used };
+  }
+
   /* 一筆帳讓每個人的結餘變多少（主幣別的分）；轉帳也當成「付款人付、收款人用」 */
-  function effect(e) {
-    const total = baseCents(e), out = {};
+  function effect(e, cur) {
+    const { pk, paid, sk, used } = cut(e, cur), out = {}, sgn = e.kind === 'income' ? -1 : 1;
     const add = (k, v) => { out[k] = (out[k] || 0) + v; };
-    const pk = keysOf(e.payers), paid = alloc(total, pk.map(k => num(e.payers[k])));
-    const sk = keysOf(e.split && e.split.parts), used = alloc(total, sk.map(k => num(e.split.parts[k])));
-    const sgn = e.kind === 'income' ? -1 : 1;
     pk.forEach((k, i) => add(k, sgn * paid[i]));
     sk.forEach((k, i) => add(k, -sgn * used[i]));
     return out;
   }
 
   /* 全部結餘：{ 成員編號: 分 }，每個成員都有（沒參與就是 0） */
-  function balances(entries, people) {
+  function balances(entries, people, cur) {
     const b = {};
     (people || []).forEach(p => { b[p.id] = 0; });
     for (const e of entries || []) {
       if (e.deleted || check(e)) continue;
-      const ef = effect(e);
+      const ef = effect(e, cur);
       for (const k in ef) b[k] = (b[k] || 0) + ef[k];
     }
     return b;
@@ -136,15 +154,13 @@
   }
 
   /* 統計：每人付了多少、分攤多少（只算支出，收入另外算），每個分類花多少 */
-  function stats(entries, people) {
+  function stats(entries, people, cur) {
     const per = {}, cat = {};
     (people || []).forEach(p => { per[p.id] = { paid: 0, used: 0, got: 0, back: 0 }; });
     let spend = 0, income = 0;
     for (const e of entries || []) {
       if (e.deleted || check(e) || e.kind === 'transfer') continue;
-      const total = baseCents(e);
-      const pk = keysOf(e.payers), paid = alloc(total, pk.map(k => num(e.payers[k])));
-      const sk = keysOf(e.split.parts), used = alloc(total, sk.map(k => num(e.split.parts[k])));
+      const { total, pk, paid, sk, used } = cut(e, cur);
       const row = k => per[k] || (per[k] = { paid: 0, used: 0, got: 0, back: 0 });
       if (e.kind === 'expense') {
         spend += total; cat[e.cat || ''] = (cat[e.cat || ''] || 0) + total;
@@ -159,6 +175,43 @@
     return { per, cat, spend, income };
   }
 
+  /* 要列出來的成員：沒刪的，加上刪了但帳目裡還有的（不列的話加總對不起來） */
+  function roster(people, entries) {
+    const used = new Set();
+    for (const e of entries || []) if (!e.deleted && !check(e)) for (const k of [...keysOf(e.payers), ...keysOf(e.split.parts)]) used.add(k);
+    return (people || []).filter(p => !p.deleted || used.has(p.id));
+  }
+
+  /* 兩筆內容一不一樣（不管欄位順序）：存檔前看有沒有被別人改過 */
+  const canon = v => Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
+  const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+
+  /* 把貼上的名單拆成名字：一行一個，或用逗號、頓號、分號、Tab 隔開；行首的編號（1.、2、(3)、04 ）拿掉，重複的只留一個 */
+  function parseNames(text) {
+    const out = [];
+    for (const line of String(text || '').split(/[\r\n]+/)) for (const x of line.replace(/^\s*[(（]?\d{1,3}[.．、)）:：\s]\s*/, '').split(/[,，、;；\t]+/)) {
+      const n = x.trim().replace(/\s+/g, ' ');
+      if (n && !out.includes(n)) out.push(n);
+    }
+    return out;
+  }
+
+  /* 搜尋和篩選帳目。f＝{ q 文字（空白隔開＝都要有）, who 成員編號（有付或有分到）, cat 分類編號（'-' 其他、'+income' 收入、'+transfer' 轉帳）, mon 'YYYY-MM' } */
+  function find(entries, f, people, cats) {
+    const words = (f.q || '').toLowerCase().replace(/(\d),(?=\d)/g, '$1').split(/\s+/).filter(Boolean);
+    const name = Object.fromEntries((people || []).map(p => [p.id, p.name])), cat = Object.fromEntries((cats || []).map(c => [c.id, c.name]));
+    return (entries || []).filter(e => {
+      const pay = keysOf(e.payers), part = keysOf((e.split || {}).parts), known = e.cat in cat;
+      if (f.who && !pay.includes(f.who) && !part.includes(f.who)) return false;
+      if (f.mon && !String(e.date || '').startsWith(f.mon)) return false;
+      if (f.cat && f.cat[0] === '+' ? '+' + e.kind !== f.cat : f.cat && (e.kind !== 'expense' || (f.cat === '-' ? known : e.cat !== f.cat))) return false;
+      if (!words.length) return true;
+      // 名字只找付錢的人（轉帳連收錢的人），不找分攤的人：不然平分的帳每一筆都會找到
+      const text = [e.title, e.note, KINDS[e.kind], e.kind === 'expense' ? cat[e.cat] || '其他' : '', e.amount, e.base, e.currency, e.date, ...pay.map(k => name[k]), ...(e.kind === 'transfer' ? part.map(k => name[k]) : [])].join('\n').toLowerCase();
+      return words.every(w => text.includes(w));
+    });
+  }
+
   /* 新增一筆時的預設分攤：每個成員用自己的預設份數 */
   function defaultParts(people) {
     const o = {};
@@ -166,9 +219,11 @@
     return o;
   }
 
-  /* 匯率和主幣別金額互算（匯率都是自己填，不上網抓）：匯率最多 6 位小數，主幣別金額到 2 位 */
-  const round6 = x => Math.round(x * 1e6) / 1e6;
-  const baseOf = (amount, rate) => { const a = num(amount), r = num(rate); return a > 0 && r > 0 ? round2(a * r) : null; };
+  /* 匯率和主幣別金額互算（匯率都是自己填，不上網抓）：匯率最多 6 位小數（很小的匯率留 6 位有效數字）；
+     主幣別金額到 2 位，台幣這類沒有小數的到元 */
+  const round6 = x => x >= 0.1 || x < 1e-6 ? Math.round(x * 1e6) / 1e6 : Number(x.toPrecision(6));
+  const roundMain = (x, cur) => NO_DEC.has(cur) ? Math.round(x) || round2(x) : round2(x);
+  const baseOf = (amount, rate, cur) => { const a = num(amount), r = num(rate); return a > 0 && r > 0 ? roundMain(a * r, cur) : null; };
   const rateOf = (amount, base) => { const a = num(amount), b = num(base); return a > 0 && b > 0 ? round6(b / a) : null; };
 
   /* 幣別清單：內建的加上群組的自訂幣別（自訂的代碼就是名稱）；extra 是清單外但要顯示的（例如已刪掉、舊帳還在用的） */
@@ -195,7 +250,8 @@
     let best = null;
     for (const e of entries || []) {
       if (e.deleted || e.currency !== cur || cur === main || (e.bc && e.bc !== main)) continue;
-      const r = hasBase(e) ? rateOf(e.amount, e.base) : num(e.rate);
+      // 記的匯率跟金額對得上就用記的（金額四捨五入過，倒算回去會有誤差）
+      const r = hasBase(e) && baseOf(e.amount, e.rate, main) !== roundMain(num(e.base), main) ? rateOf(e.amount, e.base) : num(e.rate);
       if (!(r > 0)) continue;
       if (!best || byDate(e, best[0]) < 0) best = [e, r];
     }
@@ -211,7 +267,7 @@
       const { id, updatedAt, ...o } = e;
       const c = o.currency || oldCur;
       if (c === newCur) { delete o.base; o.currency = newCur; o.rate = 1; }
-      else { const b = round2(baseCents(e) / 100 * num(k)); o.currency = c; o.base = b; o.rate = rateOf(o.amount, b) || 0; }
+      else { const b = roundMain(baseCents(e, oldCur) / 100 * num(k), newCur); o.currency = c; o.base = b; o.rate = rateOf(o.amount, b) || 0; }
       o.bc = newCur;
       out.push([id, o]);
     }
@@ -247,7 +303,7 @@
   /* 帳目排序：日期新的在前，同一天後記的在前 */
   const byDate = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.at || 0) - (a.at || 0);
 
-  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, hasBase, baseCents, check, effect, balances, settle, nextPayer, stats, defaultParts, baseOf, rateOf, round6, curList, curLabel, curNameErr, lastRate, rebase, decOf, money, plain, isDate, newId, byDate, round2 };
+  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, hasBase, baseCents, check, cut, effect, balances, settle, nextPayer, stats, roster, parseNames, find, same, hash, defaultParts, baseOf, rateOf, roundMain, round6, curList, curLabel, curNameErr, lastRate, rebase, decOf, money, plain, isDate, newId, byDate, round2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = L;
   root.L = L;
 })(typeof window !== 'undefined' ? window : globalThis);

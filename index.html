@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>分得清</title>
 <meta name="description" content="多人分帳：記帳、多幣別、結算、匯出 Excel">
+<meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#0e6e63" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14201e" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
@@ -15,7 +16,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="分得清">
 <style>
-:root{--bg:#f2f6f5;--card:#fff;--ink:#1c2826;--sub:#5d6f6b;--line:#dbe5e2;--brand:#0e6e63;--brand2:#e6f3f0;--hot:#f2705b;--pos:#0f8a4b;--neg:#c2412d;--warn:#a86200;--r:14px;--shadow:0 1px 3px rgba(20,40,36,.08),0 4px 14px rgba(20,40,36,.06)}
+:root{color-scheme:light dark;--bg:#f2f6f5;--card:#fff;--ink:#1c2826;--sub:#5d6f6b;--line:#dbe5e2;--brand:#0e6e63;--brand2:#e6f3f0;--hot:#f2705b;--pos:#0f8a4b;--neg:#c2412d;--warn:#a86200;--r:14px;--shadow:0 1px 3px rgba(20,40,36,.08),0 4px 14px rgba(20,40,36,.06)}
 @media (prefers-color-scheme:dark){:root{--bg:#101716;--card:#19221f;--ink:#e6eeec;--sub:#9db0ab;--line:#2b3734;--brand:#47b8a5;--brand2:#1d2f2b;--hot:#ff8a74;--pos:#4cc785;--neg:#ff8169;--warn:#f0b057;--shadow:none}}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;-webkit-text-size-adjust:100%}
@@ -34,6 +35,7 @@ main{max-width:720px;margin:0 auto;padding:12px 12px calc(env(safe-area-inset-bo
 .small{font-size:13px}
 .row{display:flex;align-items:center;gap:10px}
 .row>.grow{flex:1;min-width:0}
+a.btn{color:inherit;text-decoration:none}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 14px;cursor:pointer;min-height:42px}
 .btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
 @media (prefers-color-scheme:dark){.btn.primary{color:#0b1412}}
@@ -45,6 +47,9 @@ main{max-width:720px;margin:0 auto;padding:12px 12px calc(env(safe-area-inset-bo
 .list>li{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line)}
 .list>li:last-child{border-bottom:0}
 .list>li.tap{cursor:pointer}
+.list>li.tap:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:6px}
+.cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list>li>.grow{flex:1;min-width:0;overflow-wrap:anywhere}
 .ico{width:38px;height:38px;border-radius:12px;background:var(--brand2);color:var(--brand);display:flex;align-items:center;justify-content:center;font-weight:700;flex:none;font-size:15px}
 .ico.in{background:#e3f4ea;color:var(--pos)}.ico.tr{background:#fdeee9;color:var(--neg)}
 @media (prefers-color-scheme:dark){.ico.in{background:#1b3326}.ico.tr{background:#3a221d}}
@@ -70,6 +75,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--brand);outline-o
 .seg button.on{background:var(--brand);color:#fff;font-weight:700}
 @media (prefers-color-scheme:dark){.seg button.on{color:#0b1412}}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+.filter{padding:10px 12px}.filter select{min-width:0;padding:7px 6px;min-height:38px;font-size:14px}
 .split-row{display:grid;grid-template-columns:auto 1fr 92px 84px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .split-row input[type=text]{min-height:36px;padding:5px 8px;text-align:right}
 .split-row .amt{font-size:14px;color:var(--sub)}
@@ -81,18 +88,24 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--brand)}
 .sheet h2{margin:2px 0 8px;font-size:18px}
 .sheet .actions{display:flex;gap:10px;margin-top:14px;position:sticky;bottom:0;background:var(--bg);padding-top:8px}
 .sheet .actions .btn{flex:1}
+.sheet-bg.ask{z-index:25;align-items:center;padding:16px}
+.sheet-bg.ask .sheet{max-width:420px;border-radius:18px;padding-bottom:16px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 140px);background:#1c2826;color:#fff;padding:10px 14px;border-radius:12px;z-index:30;display:none;gap:12px;align-items:center;max-width:92vw}
 #toast button{background:none;border:0;color:#7fe0cf;font-weight:700;cursor:pointer}
 table.t{width:100%;border-collapse:collapse;font-size:14px}
 table.t th,table.t td{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}
 table.t th:first-child,table.t td:first-child{text-align:left}
 table.t th{color:var(--sub);font-weight:600;font-size:13px}
+table.t td:first-child{overflow-wrap:anywhere;min-width:4.2em}
+@media (max-width:360px){table.t{font-size:13px}table.t th,table.t td{padding:7px 2px}}
 .bar{height:6px;border-radius:3px;background:var(--brand);opacity:.75}
 .hero{text-align:center;padding:30px 10px 10px}
 .hero .logo{width:84px;height:84px;border-radius:22px}
 .hero h2{font-size:26px;margin:10px 0 4px}
 .warnbox{background:#fff3de;color:#6b4300;border-radius:12px;padding:10px 12px;font-size:14px;margin:10px 0}
-@media (prefers-color-scheme:dark){.warnbox{background:#3a2c16;color:#f3d29b}}
+.warnbox .btn{margin-top:8px}
+#conn{display:none;background:#fff3de;color:#6b4300;font-size:14px;padding:8px 14px}
+@media (prefers-color-scheme:dark){.warnbox,#conn{background:#3a2c16;color:#f3d29b}}
 #update{display:none;background:var(--hot);color:#fff;text-align:center;padding:8px;cursor:pointer;font-size:14px}
 .hidden{display:none!important}
 </style>
@@ -105,6 +118,7 @@ table.t th{color:var(--sub);font-weight:600;font-size:13px}
   <span id="sync"></span>
   <button id="acct" class="hidden" aria-label="帳號">帳號</button>
 </header>
+<div id="conn" role="status"></div>
 <main id="view"><div class="hero"><p class="muted">載入中…</p></div></main>
 <nav class="tabs hidden" id="tabs">
   <button data-tab="entries"><b>☰</b>帳目</button>
@@ -116,6 +130,7 @@ table.t th{color:var(--sub);font-weight:600;font-size:13px}
 <button class="fab hidden" id="fab">＋ 記一筆</button>
 <div id="toast"><span id="toast-msg"></span><button id="toast-btn"></button></div>
 <div id="sheet-root"></div>
+<div id="ask-root"></div>
 <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore-compat.js"></script>

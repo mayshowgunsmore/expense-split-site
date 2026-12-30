@@ -1,15 +1,26 @@
 /* 離線用：把網站檔案和 Firebase、Excel 元件存在手機上，沒網路也打得開。
-   網站自己的檔案先試網路（有新版就用新版），連不上才用存著的；外部元件網址帶版號，存著的就直接用。
-   第一次安裝馬上生效；之後的新版先等著，畫面上按「有新版，點這裡更新」才換（app.js 送 'skip'）。
+   打開時直接用手機裡存著的那一份（訊號差也馬上開），新版在背景下載好才換：
+   畫面上按「有新版，點這裡更新」就換；沒按的話，下次打開自動換（app.js 送 'skip'）。
    Google 登入和 Firestore 都不經過這裡；帳目資料由 Firebase 自己存在手機上。
-   改了網站檔案要記得把 NAME 的版號加一，手機才會跳出更新提示。 */
-const NAME = 'es-1.1.0';
+   改了網站檔案一定要把 NAME 的版號加一（和 app.js 的 VERSION 一樣），不然手機會一直用舊的。 */
+const NAME = 'es-1.1.2', VER = NAME.slice(3);
 const FB = 'https://www.gstatic.com/firebasejs/13.5.1/';
 const OWN = ['./', 'index.html', 'firebase-config.js', 'logic.js', 'excel.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 const LIBS = ['firebase-app-compat.js', 'firebase-auth-compat.js', 'firebase-firestore-compat.js'].map(f => FB + f);
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(NAME).then(c => c.addAll([...OWN, ...LIBS])).then(() => { if (!self.registration.active) return self.skipWaiting(); }));
+  e.waitUntil((async () => {
+    const c = await caches.open(NAME);
+    // 加 ?v= 跳過中間各層的暫存，確定拿到這一版；app.js 的版號不對（網站還沒更新完）就先不裝，下次再試
+    await Promise.all(OWN.map(async f => {
+      const r = await fetch(new Request(f + '?v=' + VER, { cache: 'reload' }));
+      if (!r.ok) throw new Error(f + ' ' + r.status);
+      if (f === 'app.js' && !(await r.clone().text()).includes("VERSION = '" + VER + "'")) throw new Error('網站還沒更新完');
+      await c.put(f, r);
+    }));
+    await c.addAll(LIBS);
+    if (!self.registration.active) await self.skipWaiting();
+  })());
 });
 self.addEventListener('message', e => { if (e.data === 'skip') self.skipWaiting(); });
 self.addEventListener('activate', e => {
@@ -20,8 +31,8 @@ self.addEventListener('fetch', e => {
   if (r.method !== 'GET') return;
   if (u.origin === location.origin) {
     if (u.pathname.startsWith('/__/')) return; // Firebase Hosting 的登入頁，不攔
-    e.respondWith(fetch(r, { cache: 'no-cache' }).then(res => { if (res.ok) { const copy = res.clone(); caches.open(NAME).then(c => c.put(r, copy)); } return res; })
-      .catch(() => caches.match(r, { ignoreSearch: true }).then(m => m || caches.match('index.html'))));
+    const root = new URL('./', location).pathname, page = r.mode === 'navigate' && (u.pathname === root || u.pathname === root + 'index.html');
+    e.respondWith(caches.open(NAME).then(c => c.match(page ? './' : r, { ignoreSearch: true })).then(m => m || fetch(r)));
   } else if (r.url.startsWith(FB) || u.host === 'cdn.jsdelivr.net') {
     e.respondWith(caches.match(r).then(m => m || fetch(r).then(res => { if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(NAME).then(c => c.put(r, copy)); } return res; })));
   }
