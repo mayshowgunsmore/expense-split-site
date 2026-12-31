@@ -1,17 +1,20 @@
 /* 畫面操作。路由用網址的 #：
-   ''                 群組列表
+   ''                 首頁（群組列表）
+   #sys               系統設定（帳號、版本與更新、分享網站）
    #g/<群組>/<分頁>    群組（entries 帳目、settle 結算、stats 統計、people 成員、settings 設定）
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.2.1';
+  const VERSION = '1.3.0';
+  const BUILT = '2026-12-31 12:37'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const today = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
 
   // gone＝已刪除的群組；gotGroups＝群組清單拿到了；link＝連得上資料庫；join＝正在看的邀請；form＝設定頁有打到一半的字
-  const st = { auth: null, info: {}, groups: [], gone: [], gotGroups: false, gid: null, tab: 'entries', d: null, pending: 0, link: true, join: null, claim: null, form: false };
+  // order＝首頁群組的排序；sys＝正在看系統設定
+  const st = { auth: null, info: {}, groups: [], gone: [], gotGroups: false, gid: null, tab: 'entries', d: null, pending: 0, link: true, join: null, claim: null, form: false, order: null, sys: false };
   const F0 = () => ({ q: '', who: '', cat: '', mon: '', n: 150 }); // 帳目的搜尋和篩選；n＝先顯示幾筆
   st.f = F0();
   let late = false; // 開著表單時資料有變：關掉後再補畫
@@ -35,8 +38,8 @@
     if (c === 'left') return '他已經離開這個群組了，請選別人。';
     return (e && e.message) || '存檔沒有成功，請再試一次。';
   }
-  /* 要新版資料庫規則（v1.2）才能做的事：移交、永久清除 */
-  const ruleWhy = e => e && e.code === 'permission-denied' ? '沒有成功，可能是資料庫規則還沒更新到 v1.2，請告訴網站擁有者。' : why(e);
+  /* 要新版資料庫規則才能做的事：移交、永久清除（v1.2）、群組排序存進帳號（v1.3） */
+  const ruleWhy = (e, v) => e && e.code === 'permission-denied' ? '沒有成功，可能是資料庫規則還沒更新到 ' + (v || 'v1.2') + '，請告訴網站擁有者。' : why(e);
   const run = (p, ok) => Promise.resolve(p).then(v => { if (ok) toast(ok); return v; }, e => { toast(why(e)); throw e; });
 
   /* ---------- 網址和返回鍵 ----------
@@ -143,6 +146,7 @@
     if (st.auth !== 'in') return render();
     if (inv && !S.local) return st.join && st.join.gid === inv.gid && st.join.tok === inv.tok ? render() : startJoin(inv);
     st.join = null;
+    st.sys = h[0] === 'sys';
     const gid = h[0] === 'g' && h[1] ? h[1] : null;
     if (gid !== st.gid) { st.gid = gid; st.d = null; st.f = F0(); if (sheetEl()) closeSheet(); S.open(gid); }
     if (gid) st.tab = TABS.includes(h[2]) ? h[2] : 'entries';
@@ -150,19 +154,19 @@
   }
   const go = (gid, tab) => Nav.run(() => {
     const at = Nav.get().split('/');
-    if (!gid && at[0] === 'g' && Nav.pushed()) return Nav.back(); // 從群組列表點進來的，退一格就是列表
+    if (!gid && (at[0] === 'g' || at[0] === 'sys') && Nav.pushed()) return Nav.back(); // 從首頁點進來的，退一格就是首頁
     const h = gid ? 'g/' + gid + '/' + (tab || 'entries') : '';
     if (gid && !(at[0] === 'g' && at[1] === gid)) Nav.push(h); else Nav.replace(h); // 換分頁不多留紀錄，按一次返回就回列表
     route();
   });
 
   /* ---------- 畫面 ---------- */
-  function chrome(title, inGroup, bare) { // bare＝已刪除的群組：只留返回
+  function chrome(title, inGroup, bare) { // bare＝已刪除的群組、系統設定：只留「回首頁」
     $('#title').textContent = title;
     $('#back').classList.toggle('hidden', !inGroup);
     $('#tabs').classList.toggle('hidden', !inGroup || !!bare);
     $('#fab').classList.toggle('hidden', !(inGroup && !bare && st.tab === 'entries' && D().group));
-    $('#acct').classList.toggle('hidden', st.auth !== 'in');
+    $('#acct').classList.toggle('hidden', st.auth !== 'in' || !!inGroup); // 「系統設定」只在首頁
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
   }
   function render() {
@@ -171,19 +175,20 @@
     if (st.auth === 'loading' || st.auth == null) { chrome('分得清', false); v.innerHTML = '<div class="hero"><p class="muted">載入中…</p></div>'; return; }
     if (st.auth === 'out') { chrome('分得清', false); v.innerHTML = loginHtml(); return; }
     if (st.join) { chrome('加入群組', false); v.innerHTML = joinHtml(); return; }
+    if (!st.gid && st.sys) { chrome('系統設定', true, true); v.innerHTML = sysHtml(); return; }
     if (!st.gid) { chrome('分得清', false); v.innerHTML = homeHtml(); return; }
     const g = D().group;
     if (!g) {
       chrome('群組', true);
       const fresh = st.fresh && st.fresh.gid === st.gid && Date.now() - st.fresh.at < 8000; // 剛加入：群組清單晚一點才會更新，先寫載入中
       v.innerHTML = !st.link ? '<div class="card"><p>連不上資料庫，還看不到這個群組。連上後會自動出現。</p></div>'
-        : st.gotGroups && !fresh && !st.groups.some(x => x.id === st.gid) ? '<div class="card"><p>找不到這個群組，可能已經被刪除，或你不在這個群組裡。</p><button class="btn" data-act="home">回群組列表</button></div>' : '<div class="hero"><p class="muted">載入中…</p></div>';
+        : st.gotGroups && !fresh && !st.groups.some(x => x.id === st.gid) ? '<div class="card"><p>找不到這個群組，可能已經被刪除，或你不在這個群組裡。</p><button class="btn" data-act="home">回首頁</button></div>' : '<div class="hero"><p class="muted">載入中…</p></div>';
       return;
     }
     if (g.deleted) {
       const can = isAdmin() && !g.purge;
       chrome(g.name, true, true);
-      v.innerHTML = '<div class="card tape"><h2>這個群組已經刪除了</h2><p>' + (g.purge ? '建立者正在永久清除，救不回來了。' : can ? '帳目和成員都還在，救回就能繼續用。' : '帳目還在，要繼續用請管理員救回。') + '</p><div class="row"><button class="btn" data-act="home">回群組列表</button>' + (can ? '<button class="btn primary" data-act="g-revive">救回</button>' : '') + '</div></div>';
+      v.innerHTML = '<div class="card tape"><h2>這個群組已經刪除了</h2><p>' + (g.purge ? '建立者正在永久清除，救不回來了。' : can ? '帳目和成員都還在，救回就能繼續用。' : '帳目還在，要繼續用請管理員救回。') + '</p><div class="row"><button class="btn" data-act="home">回首頁</button>' + (can ? '<button class="btn primary" data-act="g-revive">救回</button>' : '') + '</div></div>';
       return;
     }
     chrome(g.name, true);
@@ -218,6 +223,15 @@
       + '</div><p class="muted small" style="text-align:center">v' + VERSION + '</p>';
   }
 
+  /* 首頁群組的順序：自己排過的照排；還沒排進去的（新建、剛加入）放最上面，新的在前 */
+  function sorted() {
+    const o = st.order || [], at = id => o.indexOf(id);
+    return st.groups.slice().sort((a, b) => {
+      const x = at(a.id), y = at(b.id);
+      if (x < 0 || y < 0) return x < 0 && y < 0 ? (b.at || 0) - (a.at || 0) : x < 0 ? -1 : 1;
+      return x - y;
+    });
+  }
   function homeHtml() {
     let h = '';
     if (S.local && invited()) h += '<div class="card"><b>你收到一個群組邀請。</b><p class="muted small">本機模式不能加入群組，要改用 Google 登入。這台原本記的帳會留著，登入後可以搬進帳號。</p><div class="row"><button class="btn sm" data-act="join-no">不要</button><button class="btn primary sm" data-act="leave-local">登入並加入</button></div></div>';
@@ -227,7 +241,12 @@
     if (!st.groups.length && !st.link) h += '<p class="muted">連不上資料庫，還看不到你的群組。連上後會自動出現。</p>';
     else if (!st.gotGroups) h += '<p class="muted">載入中…</p>';
     else if (!st.groups.length) h += '<p class="muted">還沒有群組。按「新群組」開始，一趟旅行、一個房子或一個社團各開一個。</p>';
-    else h += '<ul class="list">' + st.groups.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).map(g => '<li class="tap" tabindex="0" role="button" data-act="open" data-id="' + esc(g.id) + '"><div class="ico">' + esc((g.name || '?').slice(0, 1)) + '</div><div class="grow">' + esc(g.name) + '<div class="muted small">' + esc(L.curLabel(g.currency)) + (!S.local && roleName(g, meId()) !== '可編輯' ? '・' + roleName(g, meId()) : '') + '</div></div><span class="muted">›</span></li>').join('') + '</ul>';
+    else {
+      const list = sorted(), many = list.length > 1;
+      h += '<ul class="list" id="glist">' + list.map(g => '<li class="tap" tabindex="0" role="button" data-act="open" data-id="' + esc(g.id) + '"><div class="ico">' + esc((g.name || '?').slice(0, 1)) + '</div><div class="grow">' + esc(g.name) + '<div class="muted small">' + esc(L.curLabel(g.currency)) + (!S.local && roleName(g, meId()) !== '可編輯' ? '・' + roleName(g, meId()) : '') + '</div></div>'
+        + (many ? '<button class="grip" data-grip aria-label="排序「' + esc(g.name) + '」：按住上下拖，或用上下鍵">≡</button>' : '<span class="muted">›</span>') + '</li>').join('') + '</ul>';
+      if (many) h += '<p class="muted small" style="margin-bottom:0">按住右邊的 ≡ 上下拖，可以排群組的順序。</p>';
+    }
     const gone = goneGroups().length;
     return h + '</div>' + (gone ? '<p style="text-align:center"><button class="btn sm" data-act="g-bin">已刪除的群組（' + gone + '）</button></p>' : '') + '<p class="muted small" style="text-align:center">分得清 v' + VERSION + '</p>';
   }
@@ -368,6 +387,56 @@
   }
 
   /* 設定分頁 */
+  /* ---------- 系統設定（v1.3：原本的「帳號」視窗改成一頁） ---------- */
+  const CHECK = 'es-check'; // 上次檢查更新：{ at 時間, v 網站上的版本, b 上架時間, fail 連不上 }
+  const lastCheck = () => { try { return JSON.parse(localStorage.getItem(CHECK) || 'null'); } catch { return null; } };
+  const checkText = c => !c ? '還沒檢查過' : when(c.at) + '・' + (c.fail ? '連不上網站，沒查到' : c.v !== VERSION ? '有新版 v' + c.v + (c.b ? '（' + c.b + ' 上架）' : '') : '已經是最新');
+  const siteUrl = () => new URL('./', location.href).href; // 網站首頁（不帶 # 和 ?）
+  function sysHtml() {
+    const m = S.me();
+    let h = '<div class="card tape"><h2>帳號</h2>';
+    h += S.local ? '<p>本機模式（沒有登入）：資料只存在這台裝置。</p>' + (S.cloudReady() ? '<button class="btn block" data-act="leave-local">改用 Google 登入</button>' : '')
+      : '<p>' + esc(m.name) + '<br><span class="muted small">' + esc(m.email || '') + '</span></p><button class="btn block" data-act="sign-out">登出</button><p class="muted small">登出時會清掉這台裝置存著的資料，雲端的不會不見。</p>';
+    h += '</div><div class="card"><h2>版本與更新</h2><div class="kv"><span>目前版本</span><span>v' + VERSION + '</span><span>上架時間</span><span>' + esc(BUILT || '開發版，還沒上架') + '</span><span>上次檢查</span><span id="chk">' + esc(checkText(lastCheck())) + '</span></div>'
+      + '<div class="row"><button class="btn" data-act="check-update">檢查更新</button><button class="btn primary" data-act="force-update">手動更新</button></div>'
+      + '<p class="muted small">打開 App 時會自動檢查，有新版會在最上面出現「有新版，點這裡更新」。手動更新：有新版就馬上換；沒有新版也會重新下載網站檔案，畫面怪怪的或一直是舊版時可以按。</p></div>';
+    h += '<div class="card"><h2>分享網站</h2><button class="btn block" data-act="share-site">分享分得清</button><p class="muted small">分享的是網站首頁，不是你的群組。要邀請朋友加入群組，請到群組的「成員」分頁。</p></div>';
+    return h + '<p class="muted small" style="text-align:center">分得清 v' + VERSION + (BUILT ? '・' + esc(BUILT) + ' 上架' : '') + '</p>';
+  }
+  /* 檢查更新：直接讀網站上的 version.txt（第一行版本、第二行上架時間），不經過手機存著的那份 */
+  let swReg = null;
+  async function checkUpdate() {
+    let c;
+    try {
+      const r = await fetch(siteUrl() + 'version.txt?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) throw new Error(String(r.status));
+      const [v, b] = (await r.text()).trim().split(/\r?\n/).map(x => x.trim());
+      if (!/^\d+\.\d+\.\d+$/.test(v || '')) throw new Error('看不懂');
+      c = { at: Date.now(), v, b: /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(b || '') ? b : '' };
+    } catch { c = { at: Date.now(), fail: true }; }
+    try { localStorage.setItem(CHECK, JSON.stringify(c)); } catch { }
+    const el = $('#chk'); if (el) el.textContent = checkText(c);
+    if (!c.fail && c.v !== VERSION && swReg) swReg.update().catch(() => { }); // 讓手機先在背景下載新版
+    return c;
+  }
+  /* 手動更新：有新版就換；沒有的話清掉手機存的網站檔案、重新註冊，再重新整理（卡在舊版也救得回來） */
+  async function forceUpdate(b) {
+    if (navigator.onLine === false) return toast('現在沒有網路，連上後再更新');
+    b.disabled = true; b.textContent = '更新中…';
+    const c = await checkUpdate();
+    if (c.fail) { b.disabled = false; b.textContent = '手動更新'; return toast('連不上網站，現在更新不了，等一下再試'); }
+    const reg = swReg, sw = navigator.serviceWorker;
+    try {
+      if (reg && sw && sw.controller && c.v !== VERSION) {
+        await reg.update().catch(() => { });
+        const i = reg.installing, w = reg.waiting || (i && await new Promise(res => { const f = () => { if (i.state === 'installed') res(i); else if (i.state === 'redundant') res(null); }; i.addEventListener('statechange', f); f(); setTimeout(() => res(null), 30000); }));
+        if (w) { w.postMessage('skip'); return; } // 換好會自己重新整理
+      }
+      if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith('es-')).map(k => caches.delete(k))); }
+      if (reg) await reg.unregister();
+    } catch { }
+    location.reload();
+  }
   function settingsHtml() {
     const d = D(), g = d.group, adm = isAdmin(), curs = g.curs || [];
     let h = '<div class="card tape"><h2>群組</h2>';
@@ -385,7 +454,8 @@
     h += '<div class="card"><div class="row"><h2 class="grow">支出分類</h2><button class="btn sm primary" data-act="cat-add">＋ 新增</button></div><ul class="list">'
       + cats.map((c, i) => '<li><div class="grow">' + esc(c.name) + '</div><button class="btn sm" data-act="cat-up" data-i="' + i + '"' + (i ? '' : ' disabled') + ' aria-label="往上">↑</button><button class="btn sm" data-act="cat-down" data-i="' + i + '"' + (i < cats.length - 1 ? '' : ' disabled') + ' aria-label="往下">↓</button><button class="btn sm" data-act="cat-edit" data-i="' + i + '">改</button></li>').join('')
       + '</ul><p class="muted small">刪掉的分類，原本的帳目會顯示成「其他」。</p></div>';
-    h += '<div class="card"><h2>匯出</h2><button class="btn block" data-act="excel">下載 Excel</button><p class="muted small">明細、每人結餘、轉帳建議、分類統計，最後一張說明怎麼看。</p></div>';
+    h += '<div class="card"><h2>匯出與匯入</h2><button class="btn block" data-act="excel">下載 Excel</button><p class="muted small">明細、每人結餘、轉帳建議、分類統計，最後一張說明怎麼看。</p>'
+      + (adm ? '<button class="btn block" data-act="import">從 Excel 匯入</button><input type="file" id="imp-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><p class="muted small">只能匯入分得清匯出的 Excel，一次最多 2,000 筆。群組裡已經有的帳先跳過，名字對不上的會新增成員。</p>' : '') + '</div>';
     h += '<div class="card"><h2>其他</h2><button class="btn block" data-act="bin" style="margin-bottom:8px">最近刪除（' + binCount() + '）</button>';
     if (!S.local) h += g.owner === meId() ? '<button class="btn block" data-act="hand">移交或離開這個群組</button>' : '<button class="btn block" data-act="leave">離開這個群組</button>';
     if (adm) h += '<button class="btn danger block" data-act="drop-group" style="margin-top:8px">刪除這個群組</button>';
@@ -876,9 +946,9 @@
   }
   function joinHtml() {
     const j = st.join, i = j.info;
-    if (j.fail) return '<div class="card"><p>連不上，讀不到這個邀請。</p><div class="row"><button class="btn" data-act="join-no">回群組列表</button><button class="btn primary" data-act="join-retry">再試一次</button></div></div>';
+    if (j.fail) return '<div class="card"><p>連不上，讀不到這個邀請。</p><div class="row"><button class="btn" data-act="join-no">回首頁</button><button class="btn primary" data-act="join-retry">再試一次</button></div></div>';
     if (i === undefined) return '<div class="hero"><p class="muted">讀取邀請…</p></div>';
-    if (!i) return '<div class="card"><p>這個邀請連結已經停用或不存在，請跟邀請你的人要一個新的。</p><button class="btn" data-act="join-no">回群組列表</button></div>';
+    if (!i) return '<div class="card"><p>這個邀請連結已經停用或不存在，請跟邀請你的人要一個新的。</p><button class="btn" data-act="join-no">回首頁</button></div>';
     return '<div class="card"><h2>加入「' + esc(i.gname) + '」</h2>' + (i.pid ? '<p>加入後，帳目上的「<b>' + esc(i.pname) + '</b>」就是你（' + esc(S.me().name) + '）。</p>' : '<p>加入後，選你在群組裡的名字（要管理員同意）。</p>')
       + '<div class="row"><button class="btn" data-act="join-no"' + (j.busy ? ' disabled' : '') + '>不要</button><button class="btn primary" data-act="join-yes"' + (j.busy ? ' disabled' : '') + '>' + (j.busy ? '加入中…' : '加入') + '</button></div></div>';
   }
@@ -895,6 +965,7 @@
 
   /* ---------- 點擊 ---------- */
   document.addEventListener('click', async ev => {
+    if (ev.target.closest('[data-grip]')) return; // 排序的手把：不是打開群組
     const b = ev.target.closest('[data-act]'); if (!b) return;
     const a = b.dataset.act, id = b.dataset.id, d = D();
     switch (a) {
@@ -991,7 +1062,110 @@
       case 'join-retry': startJoin(st.join); break;
       case 'copy-url': copy(location.origin + location.pathname + location.hash, '已複製，打開 Safari 或 Chrome 貼上'); break;
       case 'bin': binSheet(); break;
+      case 'sign-out': S.signOut(); break;
+      case 'check-update': { b.disabled = true; const c = await checkUpdate(); b.disabled = false; toast(c.fail ? '連不上網站，等一下再試' : c.v !== VERSION ? '有新版 v' + c.v + '，按「手動更新」就能換' : '已經是最新版'); break; }
+      case 'force-update': forceUpdate(b); break;
+      case 'share-site': shareLink('分得清：多人分帳', siteUrl()); break;
+      case 'import': { const f = $('#imp-file'); if (f) { f.value = ''; f.click(); } break; }
     }
+  });
+
+  /* ---------- 匯入 Excel（v1.3，只有管理員） ---------- */
+  async function importFile(file) {
+    const gid = st.gid;
+    if (!isAdmin()) return toast('只有管理員能匯入');
+    if (file.size > 20e6) return toast('檔案太大，看起來不是分得清匯出的 Excel');
+    toast('讀取中…', '', null, 20000);
+    let f;
+    try {
+      const buf = typeof file.arrayBuffer === 'function' ? await file.arrayBuffer() : file; // 測試會直接給檔案內容
+      f = await X.read(await X.load(), buf);
+    }
+    catch (e) { return toast(why(e)); }
+    $('#toast').style.display = 'none';
+    if (gid !== st.gid || !D().group) return;
+    const p = X.plan(f, { ...D(), bin: D().bin || [] }, { uid: meId() });
+    if (p.err) return sheet('<h2>不能匯入</h2><p>' + esc(p.err) + '</p><div class="actions"><button class="btn primary" data-x="ok">好</button></div>', el => el.addEventListener('click', e => { if (e.target.dataset.x) closeSheet(); }));
+    importSheet(gid, p);
+  }
+  function importSheet(gid, p) {
+    const g = D().group, line = x => esc(x.e.date) + '　' + esc(x.e.title || L.KINDS[x.e.kind]) + '　' + L.plain(x.e.amount, x.e.currency) + ' ' + esc(x.e.currency);
+    const newCats = (p.cats || []).filter(c => !(g.cats || []).some(x => x.id === c.id)).map(c => c.name), newCurs = (p.curs || []).filter(c => !(g.curs || []).includes(c));
+    let h = '<h2>從 Excel 匯入</h2><p><b>會新增 ' + p.add.length + ' 筆</b>' + (p.dup.length ? '，' + p.dup.length + ' 筆群組裡已經有了（先跳過）' : '') + (p.bad.length ? '，' + p.bad.length + ' 筆看不懂（不會匯入）' : '') + '。</p><p class="muted small" id="imp-more"></p>';
+    if (p.dup.length) h += '<h3>群組裡已經有的</h3><p class="muted small">要照樣再匯入一次就打勾（會變成兩筆）。</p><div style="max-height:32vh;overflow:auto">' + p.dup.map((x, i) => '<label class="pick"><input type="checkbox" data-dup="' + i + '"><span>' + line(x) + '<span class="muted small">第 ' + x.n + ' 列</span></span></label>').join('') + '</div>';
+    if (p.bad.length) h += '<h3>看不懂的</h3><ul class="list small">' + p.bad.slice(0, 50).map(x => '<li>第 ' + x.n + ' 列：' + esc(x.why) + '</li>').join('') + (p.bad.length > 50 ? '<li>還有 ' + (p.bad.length - 50) + ' 筆沒列出來</li>' : '') + '</ul>';
+    h += '<div class="err" id="imp-err"></div><div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn primary" data-x="ok">匯入</button></div>';
+    const el = sheet(h), ok = el.querySelector('[data-x="ok"]');
+    const picks = () => [...p.add, ...p.dup.filter((_, i) => el.querySelector('[data-dup="' + i + '"]').checked)];
+    const sum = () => {
+      const list = picks(), ppl = p.people(list);
+      el.querySelector('#imp-more').textContent = [ppl.length && '會新增成員：' + ppl.map(([, o]) => o.name + (o.deleted ? '（已刪除）' : '')).join('、'), newCats.length && '會新增分類：' + newCats.join('、'), newCurs.length && '會新增自訂幣別：' + newCurs.join('、')].filter(Boolean).join('。');
+      ok.textContent = list.length ? '匯入 ' + list.length + ' 筆' : '沒有要匯入的'; ok.disabled = !list.length;
+    };
+    sum();
+    el.addEventListener('change', sum);
+    el.addEventListener('click', async ev => {
+      const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
+      if (x === 'cancel') return closeSheet();
+      const list = picks(); if (!list.length) return;
+      ok.disabled = true; ok.textContent = '匯入中…';
+      const patch = {}; if (p.cats) patch.cats = p.cats; if (p.curs) patch.curs = p.curs;
+      const entries = list.map(({ e }) => { const { id, ...o } = e; return [id, o]; });
+      try { await S.importAll(gid, { patch: Object.keys(patch).length ? patch : null, people: p.people(list), entries }, (n, all) => { ok.textContent = '匯入中 ' + n + '/' + all; }); }
+      catch (e) { el.querySelector('#imp-err').textContent = '沒有匯入完：' + why(e) + '再按一次會接著匯入，不會重複。'; ok.disabled = false; ok.textContent = '再試一次'; return; }
+      closeSheet(); toast('已匯入 ' + list.length + ' 筆');
+    });
+  }
+  $('#view').addEventListener('change', ev => { if (ev.target.id === 'imp-file' && ev.target.files && ev.target.files[0]) importFile(ev.target.files[0]); });
+
+  /* ---------- 首頁群組拖拉排序（v1.3）：按住右邊的 ≡ 上下拖；鍵盤用上下鍵 ---------- */
+  let drag = null, sortWarned = false;
+  function saveSort(ul) {
+    const ids = [...ul.children].map(li => li.dataset.id).filter(Boolean);
+    const f = document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-grip]') ? document.activeElement.closest('li').dataset.id : null;
+    S.saveOrder(ids).catch(e => {
+      if (e && e.code === 'permission-denied') { if (!sortWarned) toast('排序先存在這台裝置。要手機和電腦同一個順序，資料庫規則要更新到 v1.3，請告訴網站擁有者。', '', null, 8000); sortWarned = true; }
+      else toast(why(e));
+    });
+    if (f) { const g = document.querySelector('#glist [data-id="' + f + '"] [data-grip]'); if (g) g.focus(); }
+  }
+  document.addEventListener('pointerdown', ev => {
+    const g = ev.target.closest && ev.target.closest('[data-grip]'); if (!g || drag || ev.button > 0) return;
+    ev.preventDefault();
+    const li = g.closest('li');
+    try { g.setPointerCapture(ev.pointerId); } catch { }
+    drag = { li, ul: li.parentNode, y: ev.clientY, pid: ev.pointerId, moved: false };
+    li.classList.add('drag'); drag.ul.classList.add('sorting');
+  });
+  document.addEventListener('pointermove', ev => {
+    if (!drag || ev.pointerId !== drag.pid) return;
+    ev.preventDefault();
+    const { li, ul } = drag;
+    let dy = ev.clientY - drag.y;
+    for (; ;) { // 拖過上一列或下一列的一半就換位置
+      const prev = li.previousElementSibling, next = li.nextElementSibling;
+      if (dy < 0 && prev && -dy > prev.offsetHeight / 2) { ul.insertBefore(li, prev); drag.y -= prev.offsetHeight; dy += prev.offsetHeight; drag.moved = true; }
+      else if (dy > 0 && next && dy > next.offsetHeight / 2) { ul.insertBefore(next, li); drag.y += next.offsetHeight; dy -= next.offsetHeight; drag.moved = true; }
+      else break;
+    }
+    li.style.transform = 'translateY(' + dy + 'px)';
+  }, { passive: false });
+  const endDrag = ev => {
+    if (!drag || ev.pointerId !== drag.pid) return;
+    const { li, ul, moved } = drag; drag = null;
+    li.classList.remove('drag'); ul.classList.remove('sorting'); li.style.transform = '';
+    if (moved) saveSort(ul); else if (late && !sheetEl()) render();
+  };
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+  document.addEventListener('keydown', ev => {
+    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+    const g = ev.target.closest && ev.target.closest('[data-grip]'); if (!g) return;
+    ev.preventDefault();
+    const li = g.closest('li'), ul = li.parentNode, o = ev.key === 'ArrowUp' ? li.previousElementSibling : li.nextElementSibling;
+    if (!o) return;
+    if (ev.key === 'ArrowUp') ul.insertBefore(li, o); else ul.insertBefore(o, li);
+    g.focus(); saveSort(ul);
   });
   function editPersonSelf() {
     const d = D(), name = S.me().name;
@@ -1015,12 +1189,7 @@
   $('#tabs').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) go(st.gid, b.dataset.tab); });
   $('#back').addEventListener('click', () => go(null));
   $('#fab').addEventListener('click', () => editEntry(null));
-  $('#acct').addEventListener('click', () => {
-    const m = S.me();
-    const el = sheet('<h2>帳號</h2>' + (S.local ? '<p>本機模式（沒有登入）</p>' + (S.cloudReady() ? '<button class="btn block" data-x="leave-local">改用 Google 登入</button>' : '') : '<p>' + esc(m.name) + '<br><span class="muted small">' + esc(m.email || '') + '</span></p><button class="btn block" data-x="out">登出</button><p class="muted small">登出時會清掉這台裝置存著的資料，雲端的不會不見。</p>')
-      + '<div class="actions"><button class="btn" data-x="close">關閉</button></div>');
-    el.addEventListener('click', ev => { const x = ev.target.dataset && ev.target.dataset.x; if (x === 'close') closeSheet(); if (x === 'out') S.signOut(); if (x === 'leave-local') S.leaveLocal(); });
-  });
+  $('#acct').addEventListener('click', () => Nav.run(() => { if (Nav.get() !== 'sys') Nav.push('sys'); route(); }));
   window.addEventListener('hashchange', route);
   window.addEventListener('online', () => syncLabel());
   window.addEventListener('offline', () => syncLabel());
@@ -1035,7 +1204,7 @@
   $('#view').addEventListener('input', ev => { if (/^g-/.test(ev.target.id)) st.form = true; });
   $('#view').addEventListener('change', ev => { if (/^g-/.test(ev.target.id)) st.form = true; });
   const redraw = () => {
-    if (sheetEl() || st.form) late = true;
+    if (sheetEl() || st.form || drag) late = true;
     else if (document.activeElement && document.activeElement.id === 'f-q') { late = true; redrawList(); } // 正在打搜尋字：只換清單，離開搜尋框再整頁補畫
     else render();
   };
@@ -1057,6 +1226,7 @@
       if (ok) set(true); else linkT = setTimeout(() => set(false), navigator.onLine === false ? 300 : 7000);
     },
     pending(n) { st.pending = n; syncLabel(); },
+    order(o) { st.order = o; if (!st.gid && !st.sys && !st.join) redraw(); },
     error(e, where) { if (e && e.code === 'permission-denied' && where === 'group') { toast('你已經不在這個群組了'); go(null); } else if (where === 'late') toast('有一筆沒有存成功：' + why(e)); }
   });
   new MutationObserver(() => { if (!sheetEl() && late && !st.form) render(); }).observe($('#sheet-root'), { childList: true });
@@ -1067,11 +1237,13 @@
     const sw = navigator.serviceWorker;
     let had = !!sw.controller; // 第一次打開時還沒有：裝好後不用重新整理，免得打斷正在登入的人
     sw.register('sw.js').then(reg => {
+      swReg = reg;
+      if (navigator.onLine !== false) checkUpdate(); // 打開時記一次「上次檢查」
       const ask = w => { $('#update').style.display = 'block'; $('#update').onclick = () => w.postMessage('skip'); };
       if (reg.waiting && had) reg.waiting.postMessage('skip'); // 上次就下載好的新版：一打開直接換
       reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && sw.controller) ask(w); }); });
       let seen = Date.now();
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - seen > 36e5) { seen = Date.now(); reg.update().catch(() => { }); } }); // 放在背景很久的，回來時看有沒有新版
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - seen > 36e5) { seen = Date.now(); reg.update().catch(() => { }); checkUpdate(); } }); // 放在背景很久的，回來時看有沒有新版
     }).catch(() => { });
     let done = false;
     sw.addEventListener('controllerchange', () => {
@@ -1082,5 +1254,5 @@
       done = true; location.reload();
     });
   }
-  window.__app = { st, VERSION };
+  window.__app = { st, VERSION, BUILT, importFile };
 })();

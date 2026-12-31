@@ -3,7 +3,7 @@
    畫面上按「有新版，點這裡更新」就換；沒按的話，下次打開自動換（app.js 送 'skip'）。
    Google 登入和 Firestore 都不經過這裡；帳目資料由 Firebase 自己存在手機上。
    改了網站檔案一定要把 NAME 的版號加一（和 app.js 的 VERSION 一樣），不然手機會一直用舊的。 */
-const NAME = 'es-1.2.1', VER = NAME.slice(3);
+const NAME = 'es-1.3.0', VER = NAME.slice(3);
 const FB = 'https://www.gstatic.com/firebasejs/13.5.1/';
 const OWN = ['./', 'index.html', 'firebase-config.js', 'logic.js', 'excel.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 const LIBS = ['firebase-app-compat.js', 'firebase-auth-compat.js', 'firebase-firestore-compat.js'].map(f => FB + f);
@@ -31,6 +31,7 @@ self.addEventListener('fetch', e => {
   if (r.method !== 'GET') return;
   if (u.origin === location.origin) {
     if (u.pathname.startsWith('/__/')) return; // Firebase Hosting 的登入頁，不攔
+    if (u.pathname.endsWith('/version.txt')) return; // 檢查更新用：一定要問網站，不能拿手機存著的
     const root = new URL('./', location).pathname, page = r.mode === 'navigate' && (u.pathname === root || u.pathname === root + 'index.html');
     e.respondWith(caches.open(NAME).then(c => c.match(page ? './' : r, { ignoreSearch: true })).then(m => m || fetch(r)));
   } else if (r.url.startsWith(FB) || u.host === 'cdn.jsdelivr.net') {

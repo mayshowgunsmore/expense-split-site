@@ -4,6 +4,8 @@
       groups/<群組>/people/<成員>        名字、預設份數、uid（認領的帳號）、claim（等管理員同意的帳號）
       groups/<群組>/entries/<帳目>       一筆帳（格式見 logic.js）
       groups/<群組>/invites/<邀請碼>     邀請連結（pid 有值＝個人連結，登入後直接對上那個名字）
+      users/<登入編號>                   自己的設定（v1.3）：order＝首頁群組的排序；只有自己讀寫得到。這台另外存一份（es-order:<登入編號>），
+                                        資料庫規則還沒更新、或沒網路時照樣照這台的排
       每次寫入都帶伺服器時間 updatedAt；帳目刪除是加 deleted: true（內容留著，「最近刪除」能救回），其他裝置才同步得到；成員也一樣。
       群組刪除也是加 deleted（「已刪除的群組」能救回）；建立者按「永久清除」才真的從資料庫刪掉（purge＝開始清了，不能再救回）。
       帳目和成員都只讀有變動的：打開時先拿這台裝置存著的，再只向伺服器要上次之後改過的（省每天的免費讀取額度）。
@@ -15,6 +17,7 @@ window.Store = (() => {
   const MODE = 'es-mode', LKEY = 'es-local', LOCAL_UID = 'local';
   const made = new Set(); // 這次打開後自己建的群組
   let H = {}, local = false, auth = null, fs = null, user = null, run = 0, persist = Promise.resolve(false), kept = false, waiting = 0; // kept＝資料有存在這台（無痕視窗這類存不了的是 false）
+  let order = null, offOrder = null; // 首頁群組的排序（群組編號的清單）
   let groups = new Map(), offGroups = null, linked = null, cur = null; // cur = { gid, people, entries, bin, invites, offs, gotP, gotE }
   /* 有沒有連上資料庫：沒網路、訊號差、今天的免費額度用完，Firebase 都不會報錯，只會一直給這台存著的資料 */
   let lost = 0; // 什麼時候斷的
@@ -52,6 +55,7 @@ window.Store = (() => {
     if (me_ !== run) return;
     say('in', { uid: user.uid });
     groups = new Map();
+    watchOrder(me_);
     const q = fs.collection('groups').where('access.' + user.uid, 'in', ['admin', 'edit']);
     let first = true;
     setLink(false);
@@ -157,7 +161,29 @@ window.Store = (() => {
     } else if (!adm && c.offInv) { c.offInv(); c.offInv = null; c.invites.clear(); }
   }
   function closeGroup() { if (cur) { cur.offs.forEach(f => f()); if (cur.offInv) cur.offInv(); } cur = null; }
-  function stopAll() { closeGroup(); if (offGroups) offGroups(); offGroups = null; linked = null; groups = new Map(); }
+  function stopAll() { closeGroup(); if (offGroups) offGroups(); if (offOrder) offOrder(); offGroups = offOrder = null; linked = null; groups = new Map(); order = null; }
+
+  /* ---------- 首頁群組排序（v1.3） ---------- */
+  const okey = () => 'es-order:' + me().uid;
+  const tellOrder = () => H.order && H.order(order);
+  function watchOrder(me_) {
+    try { const a = JSON.parse(mem.get(okey()) || 'null'); order = Array.isArray(a) ? a : null; } catch { order = null; }
+    tellOrder();
+    if (local) return;
+    // 規則還沒更新到 v1.3 會被拒絕：不要緊，照這台存著的排
+    offOrder = fs.doc('users/' + user.uid).onSnapshot(s => {
+      if (me_ !== run) return;
+      const a = s.exists && s.data().order;
+      if (!Array.isArray(a) || (order && L.same(a, order))) return;
+      order = a; mem.set(okey(), JSON.stringify(a)); tellOrder();
+    }, () => { });
+  }
+  /* 存排序：這台馬上換，帳號那份等伺服器（被規則拒絕會丟出 permission-denied） */
+  function saveOrder(list) {
+    order = list.slice(0, 500); mem.set(okey(), JSON.stringify(order)); tellOrder();
+    if (local) return Promise.resolve();
+    return settle(fs.doc('users/' + user.uid).set({ order, updatedAt: stamp() }));
+  }
 
   /* ---------- 本機模式 ---------- */
   const lread = () => { try { const o = JSON.parse(localStorage.getItem(LKEY) || '{}'); return o && typeof o === 'object' && o.groups ? o : { groups: {} }; } catch { return { groups: {} }; } };
@@ -186,7 +212,7 @@ window.Store = (() => {
     local = true;
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); } catch { } // 請瀏覽器空間不夠時別先清掉這裡
     say('in', { uid: LOCAL_UID });
-    lload();
+    lload(); watchOrder();
     window.addEventListener('storage', e => { if (e.key === MODE) location.reload(); else if (e.key === LKEY) lload(); });
   }
   function enterLocal() { mem.set(MODE, 'local'); location.reload(); }
@@ -275,6 +301,21 @@ window.Store = (() => {
     if (cur && cur.gid === gid) { for (const [eid, o] of items) cur.entries.set(eid, { ...o, id: eid }); emitGroup(); }
     const g = gref(gid);
     await writeAll([b => b.update(g, { ...patch, updatedAt: stamp() }), ...items.map(([eid, o]) => b => b.set(g.collection('entries').doc(eid), { ...o, updatedAt: stamp() }))], settle, i => { if (i) undo(gid, 'entries', items[i - 1][0]); });
+  }
+  /* 匯入 Excel（v1.3）：patch＝群組要改的（分類、自訂幣別），people／entries＝[[編號, 內容], …]；
+     先寫群組、再寫成員、最後寫帳目，一批 9 份。tick(第幾批, 共幾批) */
+  async function importAll(gid, { patch, people, entries }, tick) {
+    if (local) {
+      lsave(db => { const g = db.groups[gid]; if (!g) return; if (patch) Object.assign(g.doc, patch); for (const [pid, o] of people) g.people[pid] = { ...(g.people[pid] || {}), ...o }; for (const [eid, o] of entries) g.entries[eid] = o; });
+      return;
+    }
+    const c = here(gid), g = gref(gid), jobs = [], back = [];
+    if (c) { for (const [pid, o] of people) put(c, 'people', pid, o); for (const [eid, o] of entries) put(c, 'entries', eid, o); emitGroup(); }
+    if (patch) { jobs.push(b => b.update(g, { ...patch, updatedAt: stamp() })); back.push(null); }
+    for (const [pid, o] of people) { jobs.push(b => b.set(g.collection('people').doc(pid), { ...o, updatedAt: stamp() }, { merge: true })); back.push(['people', pid]); }
+    for (const [eid, o] of entries) { jobs.push(b => b.set(g.collection('entries').doc(eid), { ...o, updatedAt: stamp() })); back.push(['entries', eid]); }
+    let n = 0; const all = Math.ceil(jobs.length / 9);
+    await writeAll(jobs, p => settle(p).then(v => { if (tick) tick(++n, all); return v; }), i => { if (back[i]) undo(gid, back[i][0], back[i][1]); });
   }
   /* 管理員刪群組：只標記，資料留著，之後能救回 */
   const dropGroup = gid => saveGroup(gid, { deleted: true, delBy: me().uid, delAt: Date.now() });
@@ -404,14 +445,14 @@ window.Store = (() => {
   async function signOut() {
     const uid = user && user.uid; run++; stopAll();
     await auth.signOut();
-    if (uid) Object.keys(localStorage).filter(k => k.startsWith('es-sync:' + uid + ':') || k.startsWith('es-psync:' + uid + ':')).forEach(k => mem.del(k));
+    if (uid) Object.keys(localStorage).filter(k => k.startsWith('es-sync:' + uid + ':') || k.startsWith('es-psync:' + uid + ':') || k === 'es-order:' + uid).forEach(k => mem.del(k));
     try { await fs.terminate(); await fs.clearPersistence(); } catch { }
     location.reload();
   }
 
   return {
-    start, open, createGroup, saveGroup, rebase, savePerson, addPeople, saveEntry, dropGroup, reviveGroup, purgeGroup, handOver, makeInvite, dropInvite, inviteInfo, join, claimByInvite,
+    start, open, createGroup, saveGroup, rebase, saveOrder, importAll, savePerson, addPeople, saveEntry, dropGroup, reviveGroup, purgeGroup, handOver, makeInvite, dropInvite, inviteInfo, join, claimByInvite,
     requestClaim, approve, unlink, setRole, kick, leave, moveLocal, signIn, signOut, enterLocal, leaveLocal, localCount, clearLocal,
-    me, cloudReady, get local() { return local; }, get pending() { return waiting; }, group: gid => groups.get(gid)
+    me, cloudReady, get local() { return local; }, get pending() { return waiting; }, get order() { return order; }, group: gid => groups.get(gid)
   };
 })();
