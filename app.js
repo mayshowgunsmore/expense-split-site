@@ -5,8 +5,8 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.4.1';
-  const BUILT = '2026-12-31 23:20'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
+  const VERSION = '1.4.2';
+  const BUILT = '2026-12-31 23:58'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1493,9 +1493,11 @@
   }
   $('#view').addEventListener('change', ev => { if (ev.target.id === 'imp-file' && ev.target.files && ev.target.files[0]) importFile(ev.target.files[0]); });
 
-  /* ---------- 拖拉排序：首頁群組（v1.3）、支出分類（v1.4.1）。按住右邊的 ≡ 上下拖；拖的那列浮起來跟著手指，
-     其他列滑開讓位，放開滑回定位；拖到畫面上下邊緣會自動捲；鍵盤用上下鍵。系統設了「減少動態效果」就不播動畫 ---------- */
-  let drag = null, sortWarned = false, refocus = null;
+  /* ---------- 拖拉排序：首頁群組（v1.3）、支出分類（v1.4.1）。按住右邊的 ≡ 半秒才浮起來（v1.4.2），再上下拖；
+     半秒內手指移開一小段就當成捲頁面。拖的那列浮起來跟著手指，其他列滑開讓位，放開滑回定位；拖到畫面上下邊緣會自動捲；
+     鍵盤用上下鍵（不用等）。系統設了「減少動態效果」就不播動畫 ---------- */
+  let drag = null, press = null, sortWarned = false, refocus = null;
+  const HOLD = 500, SLOP = 10; // 按住多久才浮起來（毫秒）、這之前手指移開多少就算捲動（像素）
   const calm = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
   const SLIDE = 'transform .16s ease';
   const frame = f => window.requestAnimationFrame ? requestAnimationFrame(f) : setTimeout(f, 16), unframe = n => window.cancelAnimationFrame ? cancelAnimationFrame(n) : clearTimeout(n);
@@ -1542,22 +1544,37 @@
     drag.raf = frame(edgeScroll);
   }
   document.addEventListener('pointerdown', ev => {
-    const g = ev.target.closest && ev.target.closest('[data-grip]'); if (!g || drag || ev.button > 0) return;
+    const g = ev.target.closest && ev.target.closest('[data-grip]'); if (!g || drag || press || ev.button > 0) return;
     ev.preventDefault();
-    const li = g.closest('li');
-    try { g.setPointerCapture(ev.pointerId); } catch { }
+    press = { g, li: g.closest('li'), pid: ev.pointerId, x: ev.clientX, y: ev.clientY, cy: ev.clientY, t: setTimeout(lift, HOLD) };
+  });
+  const unpress = () => { if (press) { clearTimeout(press.t); press = null; } if (late && !drag && !sheetEl()) render(); };
+  // 按滿半秒：那列浮起來，開始拖
+  function lift() {
+    const { g, li, pid, cy } = press; press = null;
+    if (!li.isConnected) return;
+    try { g.setPointerCapture(pid); } catch { }
     if (li._settle) { clearTimeout(li._settle); li._settle = null; }
     li.style.transition = 'none';
-    drag = { li, ul: li.parentNode, y: ev.clientY + scrollY, cy: ev.clientY, pid: ev.pointerId, moved: false };
+    drag = { li, ul: li.parentNode, y: cy + scrollY, cy, pid, moved: false };
     li.classList.add('drag'); drag.ul.classList.add('sorting');
-    dragTo(ev.clientY);
+    dragTo(cy);
     drag.raf = frame(edgeScroll);
-  });
+    try { if (navigator.vibrate) navigator.vibrate(12); } catch { } // Android 輕震一下；iPhone 沒有這個功能，就不震
+  }
   document.addEventListener('pointermove', ev => {
+    if (press && ev.pointerId === press.pid) { // 還沒滿半秒：移開太多就當成捲動
+      if (Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > SLOP) unpress(); else press.cy = ev.clientY;
+      return;
+    }
     if (!drag || ev.pointerId !== drag.pid) return;
     ev.preventDefault(); drag.cy = ev.clientY; dragTo(ev.clientY);
   }, { passive: false });
+  // ≡ 允許上下捲（touch-action: pan-y）；浮起來之後由這裡擋住，手指拖的時候頁面不跟著捲
+  document.addEventListener('touchmove', ev => { if (drag && ev.cancelable) ev.preventDefault(); }, { passive: false });
+  document.addEventListener('contextmenu', ev => { if (ev.target.closest && ev.target.closest('[data-grip]')) ev.preventDefault(); }); // 長按不跳選單
   const endDrag = ev => {
+    if (press && ev.pointerId === press.pid) return unpress(); // 還沒滿半秒就放開或開始捲：什麼都不做
     if (!drag || ev.pointerId !== drag.pid) return;
     const { li, ul, moved, raf } = drag; drag = null; unframe(raf);
     ul.classList.remove('sorting');
@@ -1622,7 +1639,7 @@
   $('#view').addEventListener('input', ev => { if (/^g-/.test(ev.target.id)) st.form = true; });
   $('#view').addEventListener('change', ev => { if (/^g-/.test(ev.target.id)) st.form = true; });
   const redraw = () => {
-    if (sheetEl() || st.form || drag) late = true;
+    if (sheetEl() || st.form || drag || press) late = true;
     else if (document.activeElement && document.activeElement.id === 'f-q') { late = true; redrawList(); } // 正在打搜尋字：只換清單，離開搜尋框再整頁補畫
     else render();
   };
