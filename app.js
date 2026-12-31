@@ -4,14 +4,14 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.1.2';
+  const VERSION = '1.2.0';
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const today = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); };
 
-  // gotGroups＝群組清單拿到了；link＝連得上資料庫；join＝正在看的邀請；form＝設定頁有打到一半的字
-  const st = { auth: null, info: {}, groups: [], gotGroups: false, gid: null, tab: 'entries', d: null, pending: 0, link: true, join: null, claim: null, form: false };
+  // gone＝已刪除的群組；gotGroups＝群組清單拿到了；link＝連得上資料庫；join＝正在看的邀請；form＝設定頁有打到一半的字
+  const st = { auth: null, info: {}, groups: [], gone: [], gotGroups: false, gid: null, tab: 'entries', d: null, pending: 0, link: true, join: null, claim: null, form: false };
   const F0 = () => ({ q: '', who: '', cat: '', mon: '', n: 150 }); // 帳目的搜尋和篩選；n＝先顯示幾筆
   st.f = F0();
   let late = false; // 開著表單時資料有變：關掉後再補畫
@@ -32,14 +32,16 @@
     if (c === 'quota') return '這台裝置的空間不夠，存不進去。';
     if (c === 'local') return '本機模式不能邀請別人，要先用 Google 登入。';
     if (c === 'unavailable') return '連不上，請檢查網路後再試一次。';
+    if (c === 'left') return '他已經離開這個群組了，請選別人。';
     return (e && e.message) || '存檔沒有成功，請再試一次。';
   }
+  /* 要新版資料庫規則（v1.2）才能做的事：移交、永久清除 */
+  const ruleWhy = e => e && e.code === 'permission-denied' ? '沒有成功，可能是資料庫規則還沒更新到 v1.2，請告訴網站擁有者。' : why(e);
   const run = (p, ok) => Promise.resolve(p).then(v => { if (ok) toast(ok); return v; }, e => { toast(why(e)); throw e; });
 
   /* ---------- 網址和返回鍵 ----------
-     網址的 # 記著現在在哪一頁。開表單時多放一格紀錄：手機按返回只會關表單，不會離開群組。
-     Claude 試用版不能改網址，用 shim.js 的 window.NAV 代替（方法一樣）。 */
-  const Nav = window.NAV || (() => {
+     網址的 # 記著現在在哪一頁。開表單時多放一格紀錄：手機按返回只會關表單，不會離開群組。 */
+  const Nav = (() => {
     let guard = false, wait = null, done = null;
     const url = h => location.pathname + location.search + (h ? '#' + h : '');
     const end = () => { const f = done; wait = done = null; if (f) f(); };
@@ -72,7 +74,7 @@
     const bg = root.firstChild;
     dirty = false;
     bg.addEventListener('click', e => { if (e.target === bg) leaveSheet(); });
-    for (const t of ['input', 'change']) bg.addEventListener(t, () => { dirty = true; });
+    for (const t of ['input', 'change']) bg.addEventListener(t, e => { if (e.target.type !== 'radio') dirty = true; });
     Nav.guard();
     if (onReady) onReady(bg.firstChild);
     return bg.firstChild;
@@ -114,6 +116,9 @@
   const isAdmin = () => S.local || (D().group && D().group.access && D().group.access[meId()] === 'admin');
   const pname = id => { const p = D().allPeople.find(x => x.id === id); return p ? p.name : '（已刪除）'; };
   const catName = id => { const c = ((D().group || {}).cats || []).find(x => x.id === id); return c ? c.name : '其他'; };
+  const roleName = (g, u) => u === g.owner ? '建立者' : (g.access || {})[u] === 'admin' ? '管理員' : '可編輯'; // 建立者一定也是管理員
+  const goneGroups = () => st.gone.filter(g => S.local || ((g.access || {})[meId()] === 'admin' && (!g.purge || g.owner === meId()))).sort((a, b) => (b.delAt || 0) - (a.delAt || 0));
+  const pick = (name, v, title, note, on) => '<label class="pick"><input type="radio" name="' + name + '" value="' + esc(v) + '"' + (on ? ' checked' : '') + '><span>' + esc(title) + '<span class="muted small">' + esc(note) + '</span></span></label>';
   const when = t => { const x = new Date(t), p = n => String(n).padStart(2, '0'); return t ? (x.getMonth() + 1) + '/' + x.getDate() + ' ' + p(x.getHours()) + ':' + p(x.getMinutes()) : ''; };
   const acctName = u => { const p = u && D().allPeople.find(x => x.uid === u); return p ? p.name : ((D().group || {}).names || {})[u] || ''; };
   // openExternalBrowser=1：在 LINE 裡點會直接用 Safari 或 Chrome 開（LINE 官方參數），其他地方沒有作用
@@ -152,11 +157,11 @@
   });
 
   /* ---------- 畫面 ---------- */
-  function chrome(title, inGroup) {
+  function chrome(title, inGroup, bare) { // bare＝已刪除的群組：只留返回
     $('#title').textContent = title;
     $('#back').classList.toggle('hidden', !inGroup);
-    $('#tabs').classList.toggle('hidden', !inGroup);
-    $('#fab').classList.toggle('hidden', !(inGroup && st.tab === 'entries' && D().group));
+    $('#tabs').classList.toggle('hidden', !inGroup || !!bare);
+    $('#fab').classList.toggle('hidden', !(inGroup && !bare && st.tab === 'entries' && D().group));
     $('#acct').classList.toggle('hidden', st.auth !== 'in');
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
   }
@@ -173,6 +178,12 @@
       const fresh = st.fresh && st.fresh.gid === st.gid && Date.now() - st.fresh.at < 8000; // 剛加入：群組清單晚一點才會更新，先寫載入中
       v.innerHTML = !st.link ? '<div class="card"><p>連不上資料庫，還看不到這個群組。連上後會自動出現。</p></div>'
         : st.gotGroups && !fresh && !st.groups.some(x => x.id === st.gid) ? '<div class="card"><p>找不到這個群組，可能已經被刪除，或你不在這個群組裡。</p><button class="btn" data-act="home">回群組列表</button></div>' : '<div class="hero"><p class="muted">載入中…</p></div>';
+      return;
+    }
+    if (g.deleted) {
+      const can = isAdmin() && !g.purge;
+      chrome(g.name, true, true);
+      v.innerHTML = '<div class="card tape"><h2>這個群組已經刪除了</h2><p>' + (g.purge ? '建立者正在永久清除，救不回來了。' : can ? '帳目和成員都還在，救回就能繼續用。' : '帳目還在，要繼續用請管理員救回。') + '</p><div class="row"><button class="btn" data-act="home">回群組列表</button>' + (can ? '<button class="btn primary" data-act="g-revive">救回</button>' : '') + '</div></div>';
       return;
     }
     chrome(g.name, true);
@@ -194,12 +205,12 @@
   }
   function loginHtml() {
     const cloud = st.info.cloud, app = inApp(), inv = invited();
-    return '<div class="hero"><img class="logo" src="icon-192.png" alt=""><h2>分得清</h2><p class="muted">旅行、聚餐、室友、社團的多人分帳</p></div>'
+    return '<div class="hero"><img class="logo" src="icon-192.png" alt=""><h2><mark>分得清</mark></h2><p class="muted">旅行、聚餐、室友、社團的多人分帳</p></div>'
       + (inv ? '<div class="card"><b>你收到一個群組邀請。</b><p class="muted small">先用 Google 登入，登入後會帶你加入。</p></div>' : '')
       + (app ? '<div class="warnbox"><b>' + app + ' 裡面不能用 Google 登入，要改用 Safari 或 Chrome 打開。</b>'
         + (app === 'LINE' ? '<a class="btn primary block" href="' + esc(location.origin + location.pathname + '?openExternalBrowser=1&r=' + Date.now() + location.hash) + '">用瀏覽器打開</a>' : '')
         + '<button class="btn block" data-act="copy-url">複製' + (inv ? '邀請連結' : '網址') + '</button><p class="small" style="margin:8px 0 0">複製後打開 Safari 或 Chrome，貼到最上面的網址列。</p></div>' : '')
-      + '<div class="card">'
+      + '<div class="card tape">'
       + (cloud ? '<button class="btn primary block" data-act="signin">用 Google 登入</button><p class="muted small">登入後資料跟著帳號走，換手機也在；可以邀請朋友一起記。</p>'
         : '<p class="muted small">這個網站還沒接上雲端資料庫，目前只能用本機模式。</p>')
       + (st.info.msg ? '<p class="err">' + esc(st.info.msg) + '</p>' : '')
@@ -212,12 +223,13 @@
     if (S.local && invited()) h += '<div class="card"><b>你收到一個群組邀請。</b><p class="muted small">本機模式不能加入群組，要改用 Google 登入。這台原本記的帳會留著，登入後可以搬進帳號。</p><div class="row"><button class="btn sm" data-act="join-no">不要</button><button class="btn primary sm" data-act="leave-local">登入並加入</button></div></div>';
     if (S.local) h += '<div class="warnbox">本機模式：資料只在這台裝置，清掉瀏覽器資料就會不見。' + (shortKeep() ? '<b>這台的瀏覽器超過 7 天沒打開這個網站，也會自動清掉。</b>要一直用請改用 Google 登入；或先加到主畫面，再從主畫面那個開始記（這裡記的不會跟過去）。' : '') + (S.cloudReady() ? '<br><button class="btn sm" data-act="leave-local" style="margin-top:6px">改用 Google 登入</button>' : '') + '</div>';
     else if (S.localCount() && localStorage.getItem('es-move-skip') !== '1') h += '<div class="card"><b>這台裝置有 ' + S.localCount() + ' 個本機模式的群組</b><p class="muted small">要搬進你的帳號嗎？搬完你就是那些群組的管理員，可以邀請別人。</p><div class="row"><button class="btn primary sm" data-act="move-local">搬進帳號</button><button class="btn sm" data-act="skip-move">不用了</button></div></div>';
-    h += '<div class="card"><div class="row"><h2 class="grow">我的群組</h2><button class="btn primary sm" data-act="new-group">＋ 新群組</button></div>';
+    h += '<div class="card tape"><div class="row"><h2 class="grow"><mark>我的群組</mark></h2><button class="btn primary sm" data-act="new-group">＋ 新群組</button></div>';
     if (!st.groups.length && !st.link) h += '<p class="muted">連不上資料庫，還看不到你的群組。連上後會自動出現。</p>';
     else if (!st.gotGroups) h += '<p class="muted">載入中…</p>';
     else if (!st.groups.length) h += '<p class="muted">還沒有群組。按「新群組」開始，一趟旅行、一個房子或一個社團各開一個。</p>';
-    else h += '<ul class="list">' + st.groups.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).map(g => '<li class="tap" tabindex="0" role="button" data-act="open" data-id="' + esc(g.id) + '"><div class="ico">' + esc((g.name || '?').slice(0, 1)) + '</div><div class="grow">' + esc(g.name) + '<div class="muted small">' + esc(L.curLabel(g.currency)) + (g.access && g.access[meId()] === 'admin' && !S.local ? '・管理員' : '') + '</div></div><span class="muted">›</span></li>').join('') + '</ul>';
-    return h + '</div><p class="muted small" style="text-align:center">分得清 v' + VERSION + '</p>';
+    else h += '<ul class="list">' + st.groups.slice().sort((a, b) => (b.at || 0) - (a.at || 0)).map(g => '<li class="tap" tabindex="0" role="button" data-act="open" data-id="' + esc(g.id) + '"><div class="ico">' + esc((g.name || '?').slice(0, 1)) + '</div><div class="grow">' + esc(g.name) + '<div class="muted small">' + esc(L.curLabel(g.currency)) + (!S.local && roleName(g, meId()) !== '可編輯' ? '・' + roleName(g, meId()) : '') + '</div></div><span class="muted">›</span></li>').join('') + '</ul>';
+    const gone = goneGroups().length;
+    return h + '</div>' + (gone ? '<p style="text-align:center"><button class="btn sm" data-act="g-bin">已刪除的群組（' + gone + '）</button></p>' : '') + '<p class="muted small" style="text-align:center">分得清 v' + VERSION + '</p>';
   }
 
   /* 成員和帳目還沒拿到時先寫載入中，不然會像是帳不見了 */
@@ -232,7 +244,7 @@
     const claims = isAdmin() && !S.local ? d.people.filter(p => p.claim) : [];
     if (claims.length) h += '<div class="card"><b>' + claims.length + ' 個人申請認領名字</b> <button class="btn sm" data-act="tab" data-tab="people">去看看</button></div>';
     const next = L.nextPayer(bal, d.people);
-    h += '<div class="card">';
+    h += '<div class="card tape">';
     if (mine) { const b = bal[mine.id] || 0; h += '<div class="muted small">我（' + esc(mine.name) + '）的結餘</div><div class="big ' + (b > 0 ? 'pos' : b < 0 ? 'neg' : '') + '">' + L.money(b, c, true) + ' <span class="muted small">' + esc(c) + '</span></div><div class="muted small">' + (b > 0 ? '別人欠你' : b < 0 ? '你欠別人' : '目前打平') + '</div>'; }
     else h += '<div class="muted small">總支出</div><div class="big">' + L.money(L.stats(d.entries, d.allPeople, c).spend, c) + ' <span class="muted small">' + esc(c) + '</span></div>';
     if (next && d.people.length > 1) h += '<p class="small" style="margin:8px 0 0">下一筆建議由 <b>' + esc(pname(next)) + '</b> 付（目前欠最多）</p>';
@@ -298,12 +310,12 @@
     if (waiting() && !D().entries.length) return waiting();
     const d = D(), c = cur(), bal = L.balances(d.entries, d.allPeople, c), tr = L.settle(bal, d.people.map(p => p.id));
     let h = '<div class="card row"><button class="btn sm grow" data-act="copy-settle">複製成文字</button><button class="btn sm grow" data-act="excel">匯出 Excel</button></div>';
-    h += '<div class="card"><h2>每個人的結餘</h2><ul class="list">';
+    h += '<div class="card tape"><h2>每個人的結餘</h2><ul class="list">';
     for (const p of d.people) { const b = bal[p.id] || 0; h += '<li><div class="grow">' + esc(p.name) + (p.uid && p.uid === meId() ? ' <span class="pill">我</span>' : '') + '</div><div class="amt ' + (b > 0 ? 'pos' : b < 0 ? 'neg' : '') + '">' + L.money(b, c, true) + '</div></li>'; }
     const gone = d.allPeople.filter(p => p.deleted && bal[p.id]);
     for (const p of gone) h += '<li><div class="grow">' + esc(p.name) + ' <span class="pill warn">已刪除</span></div><div class="amt">' + L.money(bal[p.id], c, true) + '</div></li>';
     h += '</ul><p class="muted small">正數＝別人欠他，負數＝他欠別人（' + esc(c) + '）。</p></div>';
-    h += '<div class="card"><h2>怎麼還最省事</h2>';
+    h += '<div class="card"><h2><mark>怎麼還最省事</mark></h2>';
     if (!tr.length) h += '<p class="muted">大家都打平了。</p>';
     else h += '<ul class="list">' + tr.map((t, i) => '<li><div class="grow"><b>' + esc(pname(t.from)) + '</b> 付給 <b>' + esc(pname(t.to)) + '</b><div class="amt" style="text-align:left">' + L.money(t.cents, c) + ' ' + esc(c) + '</div></div><button class="btn sm" data-act="paid" data-i="' + i + '">記為已還</button></li>').join('') + '</ul><p class="muted small">按「記為已還」會新增一筆轉帳，結餘跟著更新。</p>';
     return h + '</div>';
@@ -313,7 +325,7 @@
   function statsHtml() {
     if (waiting() && !D().entries.length) return waiting();
     const d = D(), c = cur(), s = L.stats(d.entries, d.allPeople, c), y = x => L.money(x, c);
-    let h = '<div class="card"><div class="two"><div><div class="muted small">總支出</div><div class="big">' + y(s.spend) + '</div></div><div><div class="muted small">收入（退款等）</div><div class="big">' + y(s.income) + '</div></div></div><p class="muted small">單位：' + esc(L.curLabel(c)) + '；外幣照記帳時填的匯率換算。</p></div>';
+    let h = '<div class="card tape"><div class="two"><div><div class="muted small">總支出</div><div class="big">' + y(s.spend) + '</div></div><div><div class="muted small">收入（退款等）</div><div class="big">' + y(s.income) + '</div></div></div><p class="muted small">單位：' + esc(L.curLabel(c)) + '；外幣照記帳時填的匯率換算。</p></div>';
     h += '<div class="card"><h2>每個人</h2><table class="t"><tr><th>成員</th><th>付出</th><th>分攤</th><th>結餘</th></tr>';
     const bal = L.balances(d.entries, d.allPeople, c);
     for (const p of L.roster(d.allPeople, d.entries)) { const r = s.per[p.id] || { paid: 0, used: 0 }, b = bal[p.id] || 0; h += '<tr><td>' + esc(p.name) + (p.deleted ? '（已刪除）' : '') + '</td><td>' + y(r.paid) + '</td><td>' + y(r.used - (r.back || 0)) + '</td><td class="' + (b > 0 ? 'pos' : b < 0 ? 'neg' : '') + '">' + L.money(b, c, true) + '</td></tr>'; }
@@ -329,9 +341,9 @@
   function peopleHtml() {
     if (waiting() && !D().people.length) return waiting();
     const d = D(), adm = isAdmin(), g = d.group;
-    let h = '<div class="card"><div class="row"><h2 class="grow">成員（' + d.people.length + '）</h2><button class="btn sm" data-act="bulk">貼上名單</button><button class="btn sm primary" data-act="add-person">＋ 新增</button></div><ul class="list">';
+    let h = '<div class="card tape"><div class="row"><h2 class="grow">成員（' + d.people.length + '）</h2><button class="btn sm" data-act="bulk">貼上名單</button><button class="btn sm primary" data-act="add-person">＋ 新增</button></div><ul class="list">';
     for (const p of d.people) {
-      const tag = p.uid ? (p.uid === meId() ? '<span class="pill">我</span>' : '<span class="pill">已登入</span>') : p.claim ? '<span class="pill warn">申請中</span>' : '';
+      const tag = p.uid ? (p.uid === meId() ? '<span class="pill">我</span>' : '<span class="pill">已登入</span>') : p.claim ? '<span class="pill wait">申請中</span>' : '';
       h += '<li class="tap" tabindex="0" role="button" data-act="person" data-id="' + esc(p.id) + '"><div class="ico">' + esc(p.name.slice(0, 1)) + '</div><div class="grow">' + esc(p.name) + ' ' + tag
         + '<div class="muted small">預設 ' + L.round2(L.num(p.share) || 1) + ' 份' + (p.uid && p.acct ? '・' + esc(p.acct) : '') + '</div></div><span class="muted">›</span></li>';
     }
@@ -347,9 +359,9 @@
       h += '</div>';
     }
     const acc = Object.entries((g && g.access) || {});
-    h += '<div class="card"><h2>已加入的帳號（' + acc.length + '）</h2><ul class="list">' + acc.map(([u, r]) => {
+    h += '<div class="card"><h2>已加入的帳號（' + acc.length + '）</h2><ul class="list">' + acc.map(([u]) => {
       const nm = (g.names || {})[u] || '帳號', linked = d.people.find(p => p.uid === u);
-      return '<li><div class="grow">' + esc(nm) + (u === meId() ? ' <span class="pill">我</span>' : '') + '<div class="muted small">' + (r === 'admin' ? '管理員' : '可編輯') + (linked ? '・對上「' + esc(linked.name) + '」' : '・還沒對上名字') + '</div></div>'
+      return '<li><div class="grow">' + esc(nm) + (u === meId() ? ' <span class="pill">我</span>' : '') + '<div class="muted small">' + roleName(g, u) + (linked ? '・對上「' + esc(linked.name) + '」' : '・還沒對上名字') + '</div></div>'
         + (adm && u !== meId() && u !== g.owner ? '<button class="btn sm" data-act="role" data-u="' + esc(u) + '">設定</button>' : '') + '</li>';
     }).join('') + '</ul></div>';
     return h;
@@ -358,7 +370,7 @@
   /* 設定分頁 */
   function settingsHtml() {
     const d = D(), g = d.group, adm = isAdmin(), curs = g.curs || [];
-    let h = '<div class="card"><h2>群組</h2>';
+    let h = '<div class="card tape"><h2>群組</h2>';
     h += '<label class="f"><span>名稱</span><input type="text" id="g-name" maxlength="60" value="' + esc(g.name) + '"' + (adm ? '' : ' disabled') + '></label>';
     h += '<label class="f"><span>主幣別（結算用）</span><select id="g-cur"' + (adm ? '' : ' disabled') + '>' + curOptions(curs, g.currency, [g.currency]) + '</select></label>';
     if (d.entries.length) h += '<p class="muted small">已經有帳目時改主幣別，要填一個換算匯率，每筆帳都照它換成新的主幣別（原幣金額不變）。</p>';
@@ -375,7 +387,7 @@
       + '</ul><p class="muted small">刪掉的分類，原本的帳目會顯示成「其他」。</p></div>';
     h += '<div class="card"><h2>匯出</h2><button class="btn block" data-act="excel">下載 Excel</button><p class="muted small">明細、每人結餘、轉帳建議、分類統計，最後一張說明怎麼看。</p></div>';
     h += '<div class="card"><h2>其他</h2><button class="btn block" data-act="bin" style="margin-bottom:8px">最近刪除（' + binCount() + '）</button>';
-    if (!S.local && g.owner !== meId()) h += '<button class="btn block" data-act="leave">離開這個群組</button>';
+    if (!S.local) h += g.owner === meId() ? '<button class="btn block" data-act="hand">移交或離開這個群組</button>' : '<button class="btn block" data-act="leave">離開這個群組</button>';
     if (adm) h += '<button class="btn danger block" data-act="drop-group" style="margin-top:8px">刪除這個群組</button>';
     return h + '<p class="muted small">分得清 v' + VERSION + '</p></div>';
   }
@@ -744,14 +756,74 @@
 
   function roleSheet(u) {
     const g = D().group, nm = (g.names || {})[u] || '帳號', r = g.access[u];
-    const el = sheet('<h2>' + esc(nm) + '</h2><p class="muted small">目前：' + (r === 'admin' ? '管理員' : '可編輯') + '</p><div class="actions" style="flex-direction:column">'
+    const el = sheet('<h2>' + esc(nm) + '</h2><p class="muted small">目前：' + roleName(g, u) + '</p><div class="actions" style="flex-direction:column">'
       + '<button class="btn" data-x="' + (r === 'admin' ? 'edit' : 'admin') + '">' + (r === 'admin' ? '改成可編輯' : '改成管理員（可以邀請、同意認領、刪群組）') + '</button>'
+      + (g.owner === meId() ? '<button class="btn" data-x="hand">把群組移交給他</button>' : '')
       + '<button class="btn danger" data-x="kick">移出群組</button><button class="btn" data-x="cancel">取消</button></div>');
+    el.addEventListener('click', ev => {
+      const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
+      if (x === 'kick') return kickSheet(u);
+      if (x === 'hand') return handSheet(u);
+      closeSheet();
+      if (x !== 'cancel') run(S.setRole(st.gid, u, x), '已更新');
+    });
+  }
+  /* 移出群組：他對上的名字要留著還是一起刪，當場選 */
+  function kickSheet(u) {
+    const d = D(), g = d.group, c = cur(), gid = st.gid, nm = (g.names || {})[u] || '帳號', p = d.people.find(x => x.uid === u), link = d.invites.some(v => !v.pid);
+    const bal = p ? L.balances(d.entries, d.allPeople, c)[p.id] || 0 : 0;
+    const el = sheet('<h2>移出「' + esc(nm) + '」</h2><p>移出後，他就看不到這個群組。' + (link ? '群組邀請連結會一起停用，免得他用舊連結再進來。' : '') + '</p>'
+      + (bal ? '<p>「' + esc(p.name) + '」還沒結清：<b class="' + (bal > 0 ? 'pos' : 'neg') + '">' + (bal > 0 ? '別人欠他 ' : '他欠別人 ') + L.money(Math.abs(bal), c) + ' ' + esc(c) + '</b></p>' : '')
+      + (p ? pick('k', 'keep', '「' + p.name + '」留在名單裡', '帳不變，之後可以再讓別人對上這個名字。', true) + pick('k', 'drop', '「' + p.name + '」也一起刪掉', '帳照樣算，沒結清的在結算頁會寫「已刪除」；可以在「最近刪除」救回。') : '')
+      + '<div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn danger" data-x="ok">移出</button></div>');
     el.addEventListener('click', async ev => {
       const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
+      const drop = !!el.querySelector('[value=drop]:checked');
       closeSheet();
-      if (x === 'admin' || x === 'edit') run(S.setRole(st.gid, u, x), '已更新');
-      else if (x === 'kick' && await confirmBox('把「' + nm + '」移出群組？他對上的名字和帳目會留著。發出去的群組邀請連結會一起停用，要再邀請別人就重新分享一次。', '移出', true)) run(S.kick(st.gid, u), '已移出，舊的邀請連結也停用了');
+      if (x !== 'ok') return;
+      try { await S.kick(gid, u, drop); } catch (e) { return toast(why(e)); }
+      if (link) toast('已移出「' + nm + '」，舊的群組邀請連結也停用了', '分享新連結', () => { if (st.gid === gid) shareInvite(null, '加入「' + D().group.name + '」一起分帳'); });
+      else toast('已移出「' + nm + '」');
+    });
+  }
+  /* 移交群組：建立者要先交給別人才能離開。u＝先選好的帳號 */
+  function handSheet(u0) {
+    const d = D(), g = d.group, gid = st.gid, us = Object.keys(g.access || {}).filter(u => u !== meId()), nm = u => (g.names || {})[u] || '帳號';
+    const el = sheet('<h2>移交群組</h2><p>你是建立這個群組的人，要先交給別人才能離開。' + (us.length ? '要交給誰？' : '現在群組裡只有你一個帳號，還沒有人可以接手。') + '</p>'
+      + us.map(u => { const p = d.people.find(x => x.uid === u); return pick('h', u, nm(u), roleName(g, u) + (p ? '・對上「' + p.name + '」' : '・還沒對上名字'), u === u0 || us.length === 1); }).join('')
+      + '<p class="muted small">' + (us.length ? '交出去之後，他就是建立者，只有他能再交回來。你還是管理員，可以留下，也可以離開。' : '先到「成員」分享邀請連結，等對方加入再來移交；整個群組都不要了，就直接刪除。') + '</p><div class="err" id="h-err"></div><div class="actions">'
+      + (us.length ? '<button class="btn" data-x="go">移交並離開</button><button class="btn primary" data-x="stay">移交，我留下</button>' : '<button class="btn" data-x="close">關閉</button>') + '</div>');
+    el.addEventListener('click', async ev => {
+      const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
+      if (x === 'close') return closeSheet();
+      const u = (el.querySelector('input:checked') || {}).value, bs = [...el.querySelectorAll('.actions button')];
+      if (!u) { el.querySelector('#h-err').textContent = '先選要交給誰'; return; }
+      if (!(await confirmBox('把「' + g.name + '」移交給「' + nm(u) + '」' + (x === 'go' ? '，然後離開？' : '？') + '\n交出去之後，只有他能再交回來。' + (x === 'go' ? '離開後要再加入，得請他給你邀請連結。' : ''), x === 'go' ? '移交並離開' : '移交', true))) return;
+      bs.forEach(b => { b.disabled = true; });
+      try { await S.handOver(gid, u); } catch (e) { bs.forEach(b => { b.disabled = false; }); return toast(ruleWhy(e)); }
+      if (el.isConnected) closeSheet();
+      if (x === 'go') await leaveGroup(gid, '已移交給「' + nm(u) + '」，你也離開了'); else toast('已移交給「' + nm(u) + '」');
+    });
+  }
+  async function leaveGroup(gid, ok) { const p = mePerson(); if (p) await S.unlink(gid, p.id).catch(() => { }); await run(S.leave(gid), ok); go(null); }
+
+  /* 已刪除的群組：管理員能救回；永久清除只有建立者能按 */
+  function groupBinSheet() {
+    const el = sheet('<h2>已刪除的群組</h2><ul class="list">' + goneGroups().map(g => '<li class="wrap"><div class="grow">' + esc(g.name) + '<div class="muted small">' + (g.purge ? '清除到一半' : g.delAt ? (S.local ? '' : esc(g.delBy === meId() ? '我' : (g.names || {})[g.delBy] || '管理員') + ' ') + when(g.delAt) + ' 刪的' : '') + '</div></div>'
+      + (g.purge ? '' : '<button class="btn sm" data-r="' + esc(g.id) + '">救回</button>') + (S.local || g.owner === meId() ? '<button class="btn sm danger" data-k="' + esc(g.id) + '">' + (g.purge ? '繼續清除' : '永久清除') + '</button>' : '') + '</li>').join('')
+      + '</ul><p class="muted small">救回後，帳目和成員都會回來。永久清除會把這個群組的資料真的刪掉，救不回來' + (S.local ? '' : '；只有建立群組的人能清除') + '。</p><div class="actions"><button class="btn" data-x="close">關閉</button></div>');
+    el.addEventListener('click', async ev => {
+      const b = ev.target, t = b.dataset || {};
+      if (t.x) return closeSheet();
+      const g = st.gone.find(x => x.id === (t.r || t.k)); if (!g) return;
+      const li = b.closest('li'), bs = [...li.querySelectorAll('button')], was = b.textContent;
+      if (t.k && !(await confirmBox('永久清除「' + g.name + '」？\n帳目、成員、邀請連結都會真的刪掉，救不回來。要留底的話先按取消，救回後到「設定」下載 Excel。', '永久清除', true))) return;
+      bs.forEach(x => { x.disabled = true; });
+      if (t.k) b.textContent = '清除中…';
+      try { await (t.k ? S.purgeGroup(g.id) : S.reviveGroup(g.id)); toast((t.k ? '已清除「' : '已救回「') + g.name + '」'); }
+      catch (e) { toast(t.k ? ruleWhy(e) : why(e)); b.textContent = was; bs.forEach(x => { x.disabled = false; }); return; }
+      li.remove();
+      if (el.isConnected && !el.querySelector('li')) closeSheet();
     });
   }
 
@@ -813,7 +885,7 @@
   async function doJoin() {
     const j = st.join; if (!j || j.busy) return;
     j.busy = true; render();
-    try { await S.join(j.gid, j.tok); } catch (e) { j.busy = false; toast(why(e)); return render(); }
+    try { await S.join(j.gid, j.tok); } catch (e) { j.busy = false; toast(e && e.code === 'permission-denied' ? '加入不了：這個連結剛停用，或群組已經刪除，請問邀請你的人。' : why(e)); return render(); }
     let taken = false;
     if (j.info.pid) try { await S.claimByInvite(j.gid, j.info.pid, j.tok); } catch { taken = true; }
     st.fresh = { gid: j.gid, at: Date.now() }; setTimeout(() => { if (st.gid === j.gid && !D().group) redraw(); }, 8100);
@@ -893,14 +965,22 @@
         catch (e) { toast(why(e)); }
         b.disabled = false; b.textContent = label; break;
       }
-      case 'leave': if (await confirmBox('離開「' + d.group.name + '」？之後要再加入，得請管理員給你新的邀請連結。', '離開', true)) { const p = mePerson(); if (p) await S.unlink(st.gid, p.id).catch(() => { }); await run(S.leave(st.gid), '已離開'); go(null); } break;
-      case 'drop-group': if (await confirmBox('刪除「' + d.group.name + '」？所有成員都看不到這個群組了，刪了不能復原。建議先下載 Excel 留底。', '刪除群組', true)) { await run(S.dropGroup(st.gid), '已刪除'); go(null); } break;
+      case 'leave': if (await confirmBox('離開「' + d.group.name + '」？之後要再加入，得請管理員給你新的邀請連結。', '離開', true)) await leaveGroup(st.gid, '已離開'); break;
+      case 'hand': handSheet(); break;
+      case 'drop-group': {
+        const gid = st.gid, name = d.group.name;
+        if (!(await confirmBox('刪除「' + name + '」？' + (S.local ? '' : '所有成員都會看不到這個群組。') + '\n帳目會先留著，刪錯了可以到群組列表最下面的「已刪除的群組」救回。', '刪除群組', true))) break;
+        const done = run(S.dropGroup(gid)); go(null); await done; // 先回列表再等存好，不會閃過「已經刪除了」那一頁
+        toast('已刪除「' + name + '」', '復原', () => run(S.reviveGroup(gid), '已救回「' + name + '」')); break;
+      }
+      case 'g-bin': groupBinSheet(); break;
+      case 'g-revive': run(S.reviveGroup(st.gid), '已救回'); break;
       case 'move-local': {
         if (!(await confirmBox('把這台裝置的 ' + S.localCount() + ' 個本機群組搬進帳號？搬完可以選擇要不要清掉本機的。', '搬進帳號'))) break;
         if (navigator.onLine === false) { toast('現在沒有網路，連上後再搬'); break; }
         b.disabled = true; b.textContent = '搬移中…';
         const slow = setTimeout(() => toast('網路比較慢，還在搬，先不要關掉', '', null, 10000), 10000);
-        try { await S.moveLocal((n, all) => { b.textContent = '搬移中 ' + n + '/' + all; }); toast('搬好了'); if (await confirmBox('要清掉這台裝置裡本機模式的資料嗎？（帳號裡已經有一份）', '清掉')) S.clearLocal(); else localStorage.setItem('es-move-skip', '1'); render(); }
+        try { await S.moveLocal((n, all) => { b.textContent = '搬移中 ' + n + '/' + all; }); toast('搬好了'); if (await confirmBox('要清掉這台裝置裡本機模式的資料嗎？（帳號裡已經有一份）' + (S.localCount(true) ? '\n「已刪除的群組」有 ' + S.localCount(true) + ' 個沒有搬，會一起清掉。' : ''), '清掉')) S.clearLocal(); else localStorage.setItem('es-move-skip', '1'); render(); }
         catch (e) { toast('沒有搬完：' + why(e) + '再按一次會接著搬，不會重複。', '知道了', null, 12000); render(); }
         clearTimeout(slow);
         break;
@@ -964,9 +1044,9 @@
   $('#view').addEventListener('focusout', ev => { if (ev.target.id === 'f-q') setTimeout(() => { if (late && !sheetEl() && !st.form && (document.activeElement || {}).id !== 'f-q') render(); }, 200); });
   let linkT = null;
   S.start({
-    state(s, info) { st.auth = s; st.info = info || {}; if (s !== 'in') { st.groups = []; st.gotGroups = false; } route(); syncLabel(); },
-    groups(list) {
-      st.groups = list; st.gotGroups = true;
+    state(s, info) { st.auth = s; st.info = info || {}; if (s !== 'in') { st.groups = []; st.gone = []; st.gotGroups = false; } route(); syncLabel(); },
+    groups(list, gone) {
+      st.groups = list; st.gone = gone || []; st.gotGroups = true;
       if (st.join) enterJoined(); else if (!st.gid || !list.some(g => g.id === st.gid)) redraw();
     },
     group(gid, data) { if (gid !== st.gid) return; st.d = data; redraw(); settleClaim(); },

@@ -5,6 +5,7 @@
       groups/<群組>/entries/<帳目>       一筆帳（格式見 logic.js）
       groups/<群組>/invites/<邀請碼>     邀請連結（pid 有值＝個人連結，登入後直接對上那個名字）
       每次寫入都帶伺服器時間 updatedAt；帳目刪除是加 deleted: true（內容留著，「最近刪除」能救回），其他裝置才同步得到；成員也一樣。
+      群組刪除也是加 deleted（「已刪除的群組」能救回）；建立者按「永久清除」才真的從資料庫刪掉（purge＝開始清了，不能再救回）。
       帳目和成員都只讀有變動的：打開時先拿這台裝置存著的，再只向伺服器要上次之後改過的（省每天的免費讀取額度）。
    2. 本機模式：不登入、不碰 Firebase，資料只存在這台裝置的瀏覽器（localStorage 的 es-local），不能邀請別人。
       登入後可以把本機的群組搬進帳號。 */
@@ -66,8 +67,7 @@ window.Store = (() => {
     }, e => H.error && H.error(e, 'groups'));
   }
 
-  const liveGroups = () => [...groups.values()].filter(g => !g.deleted);
-  const emitGroups = () => H.groups && H.groups(liveGroups());
+  const emitGroups = () => { const all = [...groups.values()]; if (H.groups) H.groups(all.filter(g => !g.deleted), all.filter(g => g.deleted)); };
   function emitGroup() {
     if (!cur || !H.group) return;
     H.group(cur.gid, {
@@ -138,8 +138,9 @@ window.Store = (() => {
     watchInvites();
     emitGroup();
   }
-  /* 邀請連結只有管理員讀得到：群組資料到了、或權限變了，再決定要不要同步 */
-  function watchInvites() {
+  /* 邀請連結只有管理員讀得到：群組資料到了、或權限變了，再決定要不要同步。
+     群組剛建好、還沒送到伺服器時（沒網路時建的）會先被說沒有權限：等寫入都送到再試一次，不然邀請清單會一直是空的 */
+  function watchInvites(last) {
     const c = cur;
     if (!c || local) return;
     const g = groups.get(c.gid), adm = !!(g && g.access && g.access[user.uid] === 'admin');
@@ -148,7 +149,11 @@ window.Store = (() => {
         if (cur !== c) return;
         s.docChanges().forEach(ch => { if (ch.type === 'removed') c.invites.delete(ch.doc.id); else c.invites.set(ch.doc.id, { ...ch.doc.data({ serverTimestamps: 'estimate' }), id: ch.doc.id }); });
         emitGroup();
-      }, () => { if (cur === c) { c.offInv = null; c.invites.clear(); emitGroup(); } });
+      }, e => {
+        if (cur !== c) return;
+        c.offInv = null; c.invites.clear(); emitGroup();
+        if (!last && e && e.code === 'permission-denied') fs.waitForPendingWrites().then(() => { if (cur === c) watchInvites(true); }, () => { });
+      });
     } else if (!adm && c.offInv) { c.offInv(); c.offInv = null; c.invites.clear(); }
   }
   function closeGroup() { if (cur) { cur.offs.forEach(f => f()); if (cur.offInv) cur.offInv(); } cur = null; }
@@ -186,7 +191,7 @@ window.Store = (() => {
   }
   function enterLocal() { mem.set(MODE, 'local'); location.reload(); }
   function leaveLocal() { mem.del(MODE); location.reload(); }
-  const localCount = () => Object.values(lread().groups).filter(g => !g.doc.deleted && !g.moved).length;
+  const localCount = gone => Object.values(lread().groups).filter(g => !!g.doc.deleted === !!gone && !g.moved).length; // gone＝算「已刪除的群組」
   /* 在本機的群組上做記號（搬進帳號用），不重畫 */
   const lmark = (id, o) => { const db = lread(); if (!db.groups[id]) return; Object.assign(db.groups[id], o); try { localStorage.setItem(LKEY, JSON.stringify(db)); } catch { } };
   function clearLocal() { mem.del(LKEY); if (local) lload(); }
@@ -271,10 +276,25 @@ window.Store = (() => {
     const g = gref(gid);
     await writeAll([b => b.update(g, { ...patch, updatedAt: stamp() }), ...items.map(([eid, o]) => b => b.set(g.collection('entries').doc(eid), { ...o, updatedAt: stamp() }))], settle, i => { if (i) undo(gid, 'entries', items[i - 1][0]); });
   }
-  /* 管理員刪群組：只標記，資料留著 */
-  function dropGroup(gid) {
-    if (local) { lsave(db => { delete db.groups[gid]; }); return Promise.resolve(); }
-    return saveGroup(gid, { deleted: true });
+  /* 管理員刪群組：只標記，資料留著，之後能救回 */
+  const dropGroup = gid => saveGroup(gid, { deleted: true, delBy: me().uid, delAt: Date.now() });
+  const reviveGroup = gid => saveGroup(gid, { deleted: false, delBy: null, delAt: null });
+  /* 永久清除（建立者、而且要先刪除過）：帳目、成員、邀請連結都刪完，最後才刪群組本身；群組先刪的話，規則就認不出是誰的，剩下的刪不掉。
+     記號 purge 和第一批一起寫：規則不准的話整批都不會動，不會變成清到一半。中途斷掉就再按一次，會接著清。 */
+  async function purgeGroup(gid) {
+    if (local) { lsave(db => { delete db.groups[gid]; }); return; }
+    if (away()) throw { code: 'unavailable' };
+    const g = gref(gid);
+    let mark = [b => b.update(g, { purge: true, updatedAt: stamp() })];
+    for (const name of ['entries', 'people', 'invites']) for (;;) {
+      const s = await g.collection(name).limit(89).get({ source: 'server' });
+      if (s.empty) break;
+      const jobs = [...mark, ...s.docs.map(d => b => b.delete(d.ref))];
+      if (mark.length) { await writeAll(jobs.splice(0, 9)); mark = []; }
+      await writeAll(jobs);
+    }
+    await fs.runTransaction(async t => { const d = await t.get(g); if (d.exists) t.delete(g); }); // 交易：沒網路就當場失敗，不會之後才偷偷刪
+    for (const k of ['es-sync:', 'es-psync:']) mem.del(k + user.uid + ':' + gid);
   }
 
   /* ---------- 邀請與認領 ---------- */
@@ -325,14 +345,25 @@ window.Store = (() => {
     return settle(gref(gid).update(role ? { ['access.' + uid]: role, updatedAt: stamp() } : { ['access.' + uid]: del, ['names.' + uid]: del, updatedAt: stamp() }));
   }
   const leave = gid => setRole(gid, me().uid, null);
+  /* 建立者把群組移交給另一個已加入的帳號（順便升成管理員）。用交易：當場確定他還在群組裡，沒網路就直接失敗，不會隔很久才突然交出去 */
+  function handOver(gid, uid) {
+    if (away()) return Promise.reject({ code: 'unavailable' });
+    const g = gref(gid);
+    return fs.runTransaction(async t => {
+      const v = (await t.get(g)).data() || {};
+      if (!(v.access || {})[uid]) throw { code: 'left' };
+      t.update(g, { owner: uid, ['access.' + uid]: 'admin', updatedAt: stamp() });
+    });
+  }
   /* 移出群組：先停用他可能還拿著的邀請連結（群組連結、他名字的個人連結），不然用舊連結又進得來；再拿掉權限、解除對上的名字。
-     連結直接跟伺服器要清單、等它真的刪掉，不靠畫面上那份；所以要有網路才能移出 */
-  async function kick(gid, uid) {
+     連結直接跟伺服器要清單、等它真的刪掉，不靠畫面上那份；所以要有網路才能移出。
+     drop＝他對上的名字也一起刪（一樣只做標記，「最近刪除」能救回） */
+  async function kick(gid, uid, drop) {
     const c = here(gid), his = c ? [...c.people.values()].filter(p => p.uid === uid || p.claim === uid) : [];
     const inv = await gref(gid).collection('invites').get({ source: 'server' });
     await Promise.all(inv.docs.filter(d => !d.get('pid') || his.some(p => p.id === d.get('pid'))).map(d => d.ref.delete()));
     await setRole(gid, uid, null);
-    for (const p of his) await savePerson(gid, p.id, p.uid === uid ? { uid: null, acct: null } : { claim: null, claimName: null });
+    for (const p of his) await savePerson(gid, p.id, p.uid === uid ? { uid: null, acct: null, ...(drop ? { deleted: true } : {}) } : { claim: null, claimName: null });
   }
 
   /* 本機的群組搬進帳號：每個群組換新編號，「我」換成登入的帳號。
@@ -379,7 +410,7 @@ window.Store = (() => {
   }
 
   return {
-    start, open, createGroup, saveGroup, rebase, savePerson, addPeople, saveEntry, dropGroup, makeInvite, dropInvite, inviteInfo, join, claimByInvite,
+    start, open, createGroup, saveGroup, rebase, savePerson, addPeople, saveEntry, dropGroup, reviveGroup, purgeGroup, handOver, makeInvite, dropInvite, inviteInfo, join, claimByInvite,
     requestClaim, approve, unlink, setRole, kick, leave, moveLocal, signIn, signOut, enterLocal, leaveLocal, localCount, clearLocal,
     me, cloudReady, get local() { return local; }, get pending() { return waiting; }, group: gid => groups.get(gid)
   };
