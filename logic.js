@@ -189,6 +189,14 @@
   const canon = v => Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
   const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 
+  /* 拖拉排序存檔（v1.4.1）：把排好的編號順序套到最新的清單上。
+     拖的時候別人新加的接在最後、已經刪掉的拿掉；沒變就回傳 null（不用存） */
+  function reorder(now, ids, key = 'id') {
+    const by = new Map((now || []).map(x => [x[key], x])), seen = new Set();
+    const out = (ids || []).filter(id => by.has(id) && !seen.has(id) && seen.add(id)).map(id => by.get(id)).concat((now || []).filter(x => !seen.has(x[key])));
+    return out.every((x, i) => x === now[i]) ? null : out;
+  }
+
   /* 把貼上的名單拆成名字：一行一個，或用逗號、頓號、分號、Tab 隔開；行首的編號（1.、2、(3)、04 ）拿掉，重複的只留一個 */
   function parseNames(text) {
     const out = [];
@@ -392,7 +400,7 @@
     return out;
   }
 
-  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, hasBase, baseCents, check, cut, effect, balances, settle, nextPayer, stats, roster, parseNames, find, same, hash, defaultParts, baseOf, rateOf, roundMain, round6, curList, curLabel, curNameErr, lastRate, rebase, decOf, money, plain, isDate, newId, byDate, round2,
+  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, hasBase, baseCents, check, cut, effect, balances, settle, nextPayer, stats, roster, parseNames, find, same, reorder, hash, defaultParts, baseOf, rateOf, roundMain, round6, curList, curLabel, curNameErr, lastRate, rebase, decOf, money, plain, isDate, newId, byDate, round2,
     today, isFuture, counted, itemize, itemSum, itemErr, occurrences, planEntryId, nextOccur, touches, duePaid };
   if (typeof module !== 'undefined' && module.exports) module.exports = L;
   root.L = L;

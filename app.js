@@ -5,8 +5,8 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.4.0';
-  const BUILT = '2026-12-31 13:37'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
+  const VERSION = '1.4.1';
+  const BUILT = '2026-12-31 23:20'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -189,7 +189,7 @@
     if (st.auth === 'out') { chrome('分得清', false); v.innerHTML = loginHtml(); return; }
     if (st.join) { chrome('加入群組', false); v.innerHTML = joinHtml(); return; }
     if (!st.gid && st.sys) { chrome('系統設定', true, true); v.innerHTML = sysHtml(); return; }
-    if (!st.gid) { chrome('分得清', false); v.innerHTML = homeHtml(); return; }
+    if (!st.gid) { chrome('分得清', false); v.innerHTML = homeHtml(); keepFocus(); return; }
     const g = D().group;
     if (!g) {
       chrome('群組', true);
@@ -207,7 +207,7 @@
     chrome(g.name, true);
     const ro = !canEdit() && roleOf() ? '<div class="warnbox">' + esc(roWhy()) + '</div>' : '';
     v.innerHTML = ro + ({ entries: entriesHtml, settle: settleHtml, stats: statsHtml, people: peopleHtml, settings: settingsHtml })[st.tab]();
-    genPlans();
+    genPlans(); keepFocus();
   }
 
   /* App 裡的內建瀏覽器（不能用 Google 登入）：回傳 App 名稱，不是就回傳空字串 */
@@ -248,7 +248,8 @@
     });
   }
   const gRow = (g, many) => '<li class="tap" tabindex="0" role="button" data-act="open" data-id="' + esc(g.id) + '"><div class="ico">' + esc((g.name || '?').slice(0, 1)) + '</div><div class="grow">' + esc(g.name) + '<div class="muted small">' + esc(L.curLabel(g.currency)) + (!S.local && roleName(g, meId()) !== '可編輯' ? '・' + roleName(g, meId()) : '') + '</div></div>'
-    + (many ? '<button class="grip" data-grip aria-label="排序「' + esc(g.name) + '」：按住上下拖，或用上下鍵">≡</button>' : '<span class="muted">›</span>') + '</li>';
+    + (many ? grip(g.name) : '<span class="muted">›</span>') + '</li>';
+  const grip = name => '<button class="grip" data-grip aria-label="排序「' + esc(name) + '」：按住上下拖，或用上下鍵">≡</button>';
   function homeHtml() {
     let h = '';
     if (S.local && invited()) h += '<div class="card"><b>你收到一個群組邀請。</b><p class="muted small">本機模式不能加入群組，要改用 Google 登入。這台原本記的帳會留著，登入後可以搬進帳號。</p><div class="row"><button class="btn sm" data-act="join-no">不要</button><button class="btn primary sm" data-act="leave-local">登入並加入</button></div></div>';
@@ -508,9 +509,9 @@
       else h += '<ul class="list">' + curs.map((c, i) => '<li><div class="grow">' + esc(c) + (c === g.currency ? ' <span class="pill">主幣別</span>' : '') + '</div><button class="btn sm" data-act="cur-del" data-i="' + i + '">刪除</button></li>').join('') + '</ul><p class="muted small">刪掉只是從選單拿掉，已經記的帳照樣顯示原本的名稱。</p>';
       h += '</div>';
       const cats = g.cats || [];
-      h += '<div class="card"><div class="row"><h2 class="grow">支出分類</h2><button class="btn sm primary" data-act="cat-add">＋ 新增</button></div><ul class="list">'
-        + cats.map((c, i) => '<li><div class="grow">' + esc(c.name) + '</div><button class="btn sm" data-act="cat-up" data-i="' + i + '"' + (i ? '' : ' disabled') + ' aria-label="往上">↑</button><button class="btn sm" data-act="cat-down" data-i="' + i + '"' + (i < cats.length - 1 ? '' : ' disabled') + ' aria-label="往下">↓</button><button class="btn sm" data-act="cat-edit" data-i="' + i + '">改</button></li>').join('')
-        + '</ul><p class="muted small">刪掉的分類，原本的帳目會顯示成「其他」。</p></div>';
+      h += '<div class="card"><div class="row"><h2 class="grow">支出分類</h2><button class="btn sm primary" data-act="cat-add">＋ 新增</button></div><ul class="list" id="clist">'
+        + cats.map((c, i) => '<li data-id="' + esc(c.id) + '"><div class="grow">' + esc(c.name) + '</div><button class="btn sm" data-act="cat-edit" data-i="' + i + '">改</button>' + (cats.length > 1 ? grip(c.name) : '') + '</li>').join('')
+        + '</ul><p class="muted small">' + (cats.length > 1 ? '按住右邊的 ≡ 上下拖，可以排分類的順序。' : '') + '刪掉的分類，原本的帳目會顯示成「其他」。</p></div>';
       // 固定支出（v1.4）
       const plans = d.plans || [], t = today();
       h += '<div class="card"><div class="row"><h2 class="grow">固定支出</h2><button class="btn sm primary" data-act="plan-new">＋ 新增</button></div>';
@@ -1388,11 +1389,6 @@
       }
       case 'cat-add': editCat(null); break;
       case 'cat-edit': editCat(+b.dataset.i); break;
-      case 'cat-up': case 'cat-down': {
-        const cats = (d.group.cats || []).slice(), i = +b.dataset.i, j = a === 'cat-up' ? i - 1 : i + 1;
-        if (j < 0 || j >= cats.length) break;
-        [cats[i], cats[j]] = [cats[j], cats[i]]; run(S.saveGroup(st.gid, { cats })); break;
-      }
       case 'excel': {
         const label = b.textContent;
         b.disabled = true; b.textContent = '準備中…';
@@ -1445,7 +1441,7 @@
     }
   });
   /* 僅檢視、封存的群組：這些按鈕會改到資料，按了只提示 */
-  const WRITE = new Set(['paid', 'approve-all', 'approve', 'deny', 'add-me', 'add-person', 'bulk', 'invite-group', 'invite-person', 'save-group', 'cur-add', 'cur-del', 'cat-add', 'cat-edit', 'cat-up', 'cat-down', 'import', 'drop-group', 'g-revive', 'fund-on', 'fund-off', 'due-new', 'plan-new', 'plan', 'bin', 'role', 'archive']);
+  const WRITE = new Set(['paid', 'approve-all', 'approve', 'deny', 'add-me', 'add-person', 'bulk', 'invite-group', 'invite-person', 'save-group', 'cur-add', 'cur-del', 'cat-add', 'cat-edit', 'import', 'drop-group', 'g-revive', 'fund-on', 'fund-off', 'due-new', 'plan-new', 'plan', 'bin', 'role', 'archive']);
   $('#view').addEventListener('change', ev => { if (ev.target.id === 'inv-role') st.invRole = ev.target.value; });
   document.addEventListener('toggle', ev => { if (ev.target && ev.target.id === 'arc') st.arcOpen = ev.target.open; }, true);
 
@@ -1497,43 +1493,78 @@
   }
   $('#view').addEventListener('change', ev => { if (ev.target.id === 'imp-file' && ev.target.files && ev.target.files[0]) importFile(ev.target.files[0]); });
 
-  /* ---------- 首頁群組拖拉排序（v1.3）：按住右邊的 ≡ 上下拖；鍵盤用上下鍵 ---------- */
-  let drag = null, sortWarned = false;
+  /* ---------- 拖拉排序：首頁群組（v1.3）、支出分類（v1.4.1）。按住右邊的 ≡ 上下拖；拖的那列浮起來跟著手指，
+     其他列滑開讓位，放開滑回定位；拖到畫面上下邊緣會自動捲；鍵盤用上下鍵。系統設了「減少動態效果」就不播動畫 ---------- */
+  let drag = null, sortWarned = false, refocus = null;
+  const calm = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const SLIDE = 'transform .16s ease';
+  const frame = f => window.requestAnimationFrame ? requestAnimationFrame(f) : setTimeout(f, 16), unframe = n => window.cancelAnimationFrame ? cancelAnimationFrame(n) : clearTimeout(n);
   function saveSort(ul) {
     const ids = [...ul.children].map(li => li.dataset.id).filter(Boolean);
-    const f = document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-grip]') ? document.activeElement.closest('li').dataset.id : null;
     S.saveOrder(ids).catch(e => {
       if (e && e.code === 'permission-denied') { if (!sortWarned) toast('排序先存在這台裝置。要手機和電腦同一個順序，資料庫規則要更新到 v1.3，請告訴網站擁有者。', '', null, 8000); sortWarned = true; }
       else toast(why(e));
     });
-    if (f) { const g = document.querySelector('#glist [data-id="' + f + '"] [data-grip]'); if (g) g.focus(); }
+  }
+  // 分類：用最新的分類清單套上排好的順序；拖的時候別人新加的接在最後、刪掉的就拿掉，不會整份蓋掉
+  function saveCats(ul) {
+    const g = (D() || {}).group; if (!g || !canEdit()) return;
+    const cats = L.reorder(g.cats || [], [...ul.children].map(li => li.dataset.id).filter(Boolean));
+    if (cats) run(S.saveGroup(st.gid, { cats }));
+  }
+  const sorted1 = ul => ul.id === 'clist' ? saveCats(ul) : ul.id === 'glist' ? saveSort(ul) : null;
+  // 讓位動畫：記下換位前的位置，換完從舊位置滑到新位置
+  function slide(el, top) {
+    if (calm()) return;
+    el.style.transition = 'none'; el.style.transform = ''; // 還在滑的先停住，從現在看到的位置接著滑
+    const by = top - el.getBoundingClientRect().top; if (!by) return;
+    el.style.transform = 'translateY(' + by + 'px)';
+    el.getBoundingClientRect(); el.style.transition = SLIDE; el.style.transform = '';
+  }
+  function dragTo(cy) { // cy＝手指在畫面上的位置
+    const { li, ul } = drag, y = cy + scrollY;
+    let dy = y - drag.y;
+    for (; ;) { // 拖過上一列或下一列的一半就換位置
+      const prev = li.previousElementSibling, next = li.nextElementSibling;
+      if (dy < 0 && prev && -dy > prev.offsetHeight / 2) { const t = prev.getBoundingClientRect().top, h = prev.offsetHeight; ul.insertBefore(li, prev); slide(prev, t); drag.y -= h; dy += h; drag.moved = true; }
+      else if (dy > 0 && next && dy > next.offsetHeight / 2) { const t = next.getBoundingClientRect().top, h = next.offsetHeight; ul.insertBefore(next, li); slide(next, t); drag.y += h; dy -= h; drag.moved = true; }
+      else break;
+    }
+    li.style.transform = 'translateY(' + dy + 'px)' + (calm() ? '' : ' scale(1.02)');
+  }
+  // 拖到上下邊緣（標題列下面、分頁列上面）自動捲
+  function edgeScroll() {
+    if (!drag) return;
+    const hd = document.querySelector('header'), tb = $('#tabs'), top = hd ? hd.getBoundingClientRect().bottom : 0;
+    const bot = tb && !tb.classList.contains('hidden') ? tb.getBoundingClientRect().top : innerHeight, z = 48, cy = drag.cy;
+    const v = cy < top + z ? -Math.ceil((top + z - cy) / 4) : cy > bot - z ? Math.ceil((cy - bot + z) / 4) : 0;
+    if (v) { const s0 = scrollY; scrollBy(0, v); if (scrollY !== s0) dragTo(cy); }
+    drag.raf = frame(edgeScroll);
   }
   document.addEventListener('pointerdown', ev => {
     const g = ev.target.closest && ev.target.closest('[data-grip]'); if (!g || drag || ev.button > 0) return;
     ev.preventDefault();
     const li = g.closest('li');
     try { g.setPointerCapture(ev.pointerId); } catch { }
-    drag = { li, ul: li.parentNode, y: ev.clientY, pid: ev.pointerId, moved: false };
+    if (li._settle) { clearTimeout(li._settle); li._settle = null; }
+    li.style.transition = 'none';
+    drag = { li, ul: li.parentNode, y: ev.clientY + scrollY, cy: ev.clientY, pid: ev.pointerId, moved: false };
     li.classList.add('drag'); drag.ul.classList.add('sorting');
+    dragTo(ev.clientY);
+    drag.raf = frame(edgeScroll);
   });
   document.addEventListener('pointermove', ev => {
     if (!drag || ev.pointerId !== drag.pid) return;
-    ev.preventDefault();
-    const { li, ul } = drag;
-    let dy = ev.clientY - drag.y;
-    for (; ;) { // 拖過上一列或下一列的一半就換位置
-      const prev = li.previousElementSibling, next = li.nextElementSibling;
-      if (dy < 0 && prev && -dy > prev.offsetHeight / 2) { ul.insertBefore(li, prev); drag.y -= prev.offsetHeight; dy += prev.offsetHeight; drag.moved = true; }
-      else if (dy > 0 && next && dy > next.offsetHeight / 2) { ul.insertBefore(next, li); drag.y += next.offsetHeight; dy -= next.offsetHeight; drag.moved = true; }
-      else break;
-    }
-    li.style.transform = 'translateY(' + dy + 'px)';
+    ev.preventDefault(); drag.cy = ev.clientY; dragTo(ev.clientY);
   }, { passive: false });
   const endDrag = ev => {
     if (!drag || ev.pointerId !== drag.pid) return;
-    const { li, ul, moved } = drag; drag = null;
-    li.classList.remove('drag'); ul.classList.remove('sorting'); li.style.transform = '';
-    if (moved) saveSort(ul); else if (late && !sheetEl()) render();
+    const { li, ul, moved, raf } = drag; drag = null; unframe(raf);
+    ul.classList.remove('sorting');
+    const done = () => { li._settle = null; li.classList.remove('drag'); li.style.transition = li.style.transform = ''; };
+    if (calm()) done(); else { li.style.transition = SLIDE; li.style.transform = ''; li._settle = setTimeout(done, 180); } // 放開滑回定位
+    if (moved) sorted1(ul);
+    if (late && !sheetEl()) setTimeout(() => { if (!drag && late && !sheetEl()) render(); }, calm() ? 0 : 190);
   };
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);
@@ -1543,9 +1574,17 @@
     ev.preventDefault();
     const li = g.closest('li'), ul = li.parentNode, o = ev.key === 'ArrowUp' ? li.previousElementSibling : li.nextElementSibling;
     if (!o) return;
+    const t = o.getBoundingClientRect().top;
     if (ev.key === 'ArrowUp') ul.insertBefore(li, o); else ul.insertBefore(o, li);
-    g.focus(); saveSort(ul);
+    slide(o, t); g.focus();
+    refocus = { ul: ul.id, id: li.dataset.id, at: Date.now() }; sorted1(ul); keepFocus();
   });
+  // 存完重畫後，游標放回剛剛那個手把（鍵盤排序用）
+  function keepFocus() {
+    if (!refocus || Date.now() - refocus.at > 3000) { refocus = null; return; }
+    const { ul, id } = refocus, el = [...document.querySelectorAll('#' + ul + ' [data-grip]')].find(g => g.closest('li').dataset.id === id);
+    if (el && document.activeElement !== el) el.focus();
+  }
   function editPersonSelf() {
     const d = D(), name = S.me().name;
     const el = sheet('<h2>新增我</h2><label class="f"><span>在這個群組裡的名字</span><input type="text" id="s-name" maxlength="40" value="' + esc(name) + '"></label><div class="err" id="s-err"></div><div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn primary" data-x="ok">新增</button></div>');
