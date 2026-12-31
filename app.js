@@ -4,7 +4,7 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.2.0';
+  const VERSION = '1.2.1';
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -72,7 +72,7 @@
     const root = $('#sheet-root');
     root.innerHTML = '<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">' + html + '</div></div>';
     const bg = root.firstChild;
-    dirty = false;
+    dirty = false; $('#toast').style.display = 'none'; // 剛剛的提示還沒消失的話先收掉，不然會蓋住表單的按鈕
     bg.addEventListener('click', e => { if (e.target === bg) leaveSheet(); });
     for (const t of ['input', 'change']) bg.addEventListener(t, e => { if (e.target.type !== 'radio') dirty = true; });
     Nav.guard();
