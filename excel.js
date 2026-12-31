@@ -38,6 +38,7 @@
     const how = (e, c) => {
       const o = e.split.parts, v = people.filter(p => L.num(o[p.id]) > 0).map(p => L.num(o[p.id]));
       if (e.kind === 'transfer') return '';
+      if (e.split.items) return '逐項：' + list(o, x => ' ' + L.plain(x, c));
       if (e.split.mode === 'exact') return list(o, x => ' ' + L.plain(x, c));
       if (e.split.mode === 'percent') return list(o, x => ' ' + L.round2(x) + '%');
       if (v.some(x => x !== v[0])) return list(o, x => ' ' + L.round2(x) + ' 份');
@@ -51,7 +52,7 @@
     head(ws1, [['日期', 12, DATE], ['類型', 7], ['分類', 10], ['項目', 22], ['原幣金額', 12], ['幣別', 7], ['匯率', 10], ['金額（' + cur + '）', 13],
       ['付款或收款', 24], ['怎麼分', 28], ['備註', 20], ['誰記的', 10], ...live.map(p => [name(p.id), 11]), ['編號', 24]]);
     for (const e of valid) {
-      const ef = L.effect(e, cur), c = e.currency || cur;
+      const ef = L.isFuture(e) ? {} : L.effect(e, cur), c = e.currency || cur;
       const row = ws1.addRow([e.date ? new Date(e.date + 'T00:00:00Z') : null, L.KINDS[e.kind], e.kind === 'expense' ? catName(e.cat) : '', e.title || '',
         L.num(e.amount), c, c !== cur ? L.num(e.rate) : 1, yuan(L.baseCents(e, cur)),
         pays(e), how(e, c), e.note || '', who(e.by), ...live.map(p => ef[p.id] ? yuan(ef[p.id]) : null), e.id || '']);
@@ -59,8 +60,20 @@
       row.getCell(5).numFmt = fmt(L.num(e.amount), c); row.getCell(7).numFmt = 'General';
     }
 
-    // 2. 每人結餘
-    const bal = L.balances(entries, people, cur), st = L.stats(entries, people, cur);
+    // 1-2. 逐項（v1.4）：逐項拆的帳，一個品項一列
+    const itemized = valid.filter(e => e.split && e.split.items && e.split.items.length);
+    const whoOf = it => { const o = it.parts || {}, v = Object.values(o).map(L.num).filter(x => x > 0); return v.every(x => x === 1) ? list(o, () => '') : list(o, x => ' ' + L.round2(x) + ' 份'); };
+    if (itemized.length) {
+      const wsI = wb.addWorksheet('逐項');
+      head(wsI, [['編號', 24], ['日期', 12, DATE], ['項目', 22], ['品項', 22], ['金額', 12], ['幣別', 7], ['誰分', 36]]);
+      for (const e of itemized) for (const it of e.split.items) {
+        const row = wsI.addRow([e.id || '', e.date ? new Date(e.date + 'T00:00:00Z') : null, e.title || '', it.name || '', L.num(it.amount), e.currency || cur, whoOf(it)]);
+        row.getCell(5).numFmt = fmt(L.num(it.amount), e.currency || cur);
+      }
+    }
+
+    // 2. 每人結餘（預定的帳還沒算）
+    const counted = L.counted(entries), bal = L.balances(counted, people, cur), st = L.stats(counted, people, cur);
     const ws2 = wb.addWorksheet('每人結餘');
     head(ws2, [['成員', 14], ['付出', 13], ['分攤', 13], ['代收', 13], ['分到的收入', 13], ['轉帳淨額', 13], ['結餘', 13], ['說明', 16]]);
     for (const p of live) {
@@ -88,7 +101,8 @@
     ws5.columns = [{ width: 12 }, { width: 92 }];
     for (const r of [['這是什麼', '「' + (group.name || '') + '」的帳，除了原幣金額，其他都是主幣別（' + unit + '）。'],
       ['明細', '最後面每個成員一欄，是這一筆讓他的結餘增加或減少多少：＋＝他多付的，別人欠他；－＝他該分攤的，他欠別人。每一列加起來是 0。'],
-      ['怎麼分', '平分，或每個人幾份、多少錢（原幣）、幾 %。'],
+      ['怎麼分', '平分，或每個人幾份、多少錢（原幣）、幾 %。「逐項：」開頭的是逐項拆的帳，這裡是算好的每人金額，品項在「逐項」那張。'],
+      ['預定', '日期在今天之後的帳，到那天才算進結餘，所以明細後面的成員欄是空的，也不算進每人結餘和轉帳建議。'],
       ['每人結餘', '結餘＝付出－分攤－代收＋分到的收入＋轉帳淨額。＋＝別人欠他，－＝他欠別人。'],
       ['轉帳建議', '照這樣轉，大家就都打平。'],
       ['分類統計', '只算支出，不含收入和轉帳。'],
@@ -137,7 +151,19 @@
       const o = { n, date: dateOf(g('日期')), kind: str(g('類型')), cat: str(g('分類')), title: str(g('項目')), amount: cellOf(g('原幣金額')), currency: str(g('幣別')), rate: cellOf(g('匯率')), base: cellOf(r.getCell(mi + 1).value), pay: str(g('付款或收款')), how: str(g('怎麼分')), note: str(g('備註')), id: idc >= 0 ? str(r.getCell(idc + 1).value) : '' };
       if (o.kind || o.title || o.pay || str(o.amount)) rows.push(o);
     });
-    return { cur, members, rows, ids: idc >= 0 };
+    // 逐項（v1.4）：編號 → 品項
+    const items = {}, wi = wb.getWorksheet('逐項');
+    if (wi) {
+      const h2 = []; const t2 = wi.getRow(1);
+      for (let i = 1; i <= Math.max(t2.cellCount, wi.columnCount || 0); i++) h2.push(str(t2.getCell(i).value));
+      const c2 = n => h2.indexOf(n);
+      if (['編號', '品項', '金額', '誰分'].every(n => c2(n) >= 0)) wi.eachRow({ includeEmpty: false }, (r, n) => {
+        if (n === 1) return;
+        const g = k => r.getCell(c2(k) + 1).value, id = str(g('編號'));
+        if (id) (items[id] = items[id] || []).push({ name: str(g('品項')), amount: cellOf(g('金額')), who: str(g('誰分')) });
+      });
+    }
+    return { cur, members, rows, ids: idc >= 0, items };
   }
   async function read(ExcelJS, buf) {
     const wb = new ExcelJS.Workbook();
@@ -227,10 +253,23 @@
         if (all1) { const ids2 = active.map(byName); sp = { mode: 'shares', parts: Object.fromEntries(ids2.map(x => [x, 1])) }; }
         else if (some) { const ids2 = some[2].split('、').map(x => byName(x.trim())); if (ids2.some(x => !x)) { no('看不懂怎麼分'); continue; } sp = { mode: 'shares', parts: Object.fromEntries(ids2.map(x => [x, 1])) }; }
         else {
-          const p = r.how ? amts(r.how, c) : null;
+          const ih = r.how.startsWith('逐項：'), p = r.how ? amts(ih ? r.how.slice(3) : r.how, c) : null;
           if (!p || p.__u === '?') { no('看不懂怎麼分'); continue; }
           const mode = p.__u === '%' ? 'percent' : p.__u === '份' ? 'shares' : 'exact'; delete p.__u;
           sp = { mode, parts: p };
+          // 逐項：從「逐項」那張接回品項；看不懂就只留算好的每人金額
+          const its = ih && r.id && (f.items || {})[r.id];
+          if (its && mode === 'exact') {
+            const back = [];
+            for (const it of its) {
+              const a = L.parseAmount(it.amount); let q = null;
+              if (/\s\d+(?:\.\d+)?\s*份/.test(it.who)) { q = amts(it.who, c); if (q && q.__u !== '份') q = null; }
+              else { const ids3 = it.who.split('、').map(x => byName(x.trim())); if (!ids3.some(x => !x)) q = Object.fromEntries(ids3.map(x => [x, 1])); }
+              if (!q) { back.length = 0; break; }
+              delete q.__u; back.push({ name: it.name.slice(0, 40), amount: a, parts: q });
+            }
+            if (back.length && !L.itemErr(back, all)) sp.items = back;
+          }
         }
         e.split = sp;
         if (kind === 'expense') e.cat = catOf(r.cat);

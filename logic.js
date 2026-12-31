@@ -8,6 +8,9 @@
      bc       記這筆時的群組主幣別；跟現在的主幣別不同＝主幣別改過、這筆沒換算到，畫面會提醒
      payers   { 成員編號: 付了多少（這筆的幣別） }；收入是「誰收到」；轉帳是「誰付出」
      split    { mode: 'shares' 份數｜'exact' 金額｜'percent' 百分比, parts: { 成員編號: 數字 } }；轉帳是「誰收到」（exact）
+              逐項（v1.4）：mode 是 'exact'，parts 是算好的每人金額（舊版也算得對），另外 items＝[{ name, amount, parts: { 成員編號: 份數 } }]
+     due      公費的收費項目編號（v1.4，繳費的轉帳才有）；plan＝固定支出產生的帳（v1.4）
+     日期在今天之後的帳（v1.4）到那天才算進結餘、統計（counted）
    結餘（balance）：正數＝別人欠他，負數＝他欠別人。 */
 (function (root) {
   'use strict';
@@ -146,7 +149,7 @@
   function nextPayer(bal, people) {
     let best = null;
     for (const p of people || []) {
-      if (p.deleted) continue;
+      if (p.deleted || p.fund) continue;
       const v = bal[p.id] || 0;
       if (best == null || v < best[1]) best = [p.id, v];
     }
@@ -215,7 +218,7 @@
   /* 新增一筆時的預設分攤：每個成員用自己的預設份數 */
   function defaultParts(people) {
     const o = {};
-    for (const p of people || []) if (!p.deleted) o[p.id] = num(p.share) > 0 ? num(p.share) : 1;
+    for (const p of people || []) if (!p.deleted && !p.fund) o[p.id] = num(p.share) > 0 ? num(p.share) : 1;
     return o;
   }
 
@@ -303,7 +306,94 @@
   /* 帳目排序：日期新的在前，同一天後記的在前 */
   const byDate = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.at || 0) - (a.at || 0);
 
-  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, hasBase, baseCents, check, cut, effect, balances, settle, nextPayer, stats, roster, parseNames, find, same, hash, defaultParts, baseOf, rateOf, roundMain, round6, curList, curLabel, curNameErr, lastRate, rebase, decOf, money, plain, isDate, newId, byDate, round2 };
+
+  /* ---------- v1.4 ---------- */
+  const pad = n => String(n).padStart(2, '0');
+  const ymd = d => d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+  /* 今天（這台裝置的時區） */
+  function today(now) { const d = now ? new Date(now) : new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  /* 日期在今天之後＝「預定」，到那天才算 */
+  const isFuture = (e, t) => !!(e && e.date && e.date > (t || today()));
+  /* 要算進結餘、統計、結算的帳：拿掉刪除的和還沒到日期的 */
+  const counted = (entries, t) => { t = t || today(); return (entries || []).filter(e => !e.deleted && !isFuture(e, t)); };
+
+  /* 逐項拆帳：items＝[{ name, amount, parts: { 成員編號: 份數 } }]，total＝這筆的總額（同一個幣別）。
+     每個品項先照份數分，加起來是每個人的小計；總額和品項加起來的差（稅、服務費、折扣）照小計的比例分。
+     回傳 { 成員編號: 金額 }（加起來剛好等於總額）；cur＝這筆的幣別（台幣、日圓分到整數） */
+  function itemize(items, total, cur) {
+    const whole = NO_DEC.has(cur) && Number.isInteger(num(total)), unit = whole ? 1 : 100;
+    const sub = {};
+    for (const it of items || []) {
+      const k = keysOf(it.parts), c = Math.round(num(it.amount) * unit);
+      alloc(c, k.map(x => num(it.parts[x])), hash(it.name)).forEach((v, i) => { sub[k[i]] = (sub[k[i]] || 0) + v; });
+    }
+    const k = Object.keys(sub).filter(x => sub[x] > 0).sort(), out = {};
+    alloc(Math.round(num(total) * unit), k.map(x => sub[x])).forEach((v, i) => { if (v) out[k[i]] = v / unit; });
+    return out;
+  }
+  const itemSum = items => round2((items || []).reduce((s, it) => s + num(it.amount), 0));
+  /* 檢查品項，回傳錯誤說明；沒問題回傳空字串 */
+  function itemErr(items, people) {
+    if (!Array.isArray(items) || !items.length) return '至少要有一個品項';
+    if (items.length > 100) return '一筆最多 100 個品項';
+    const ok = id => !people || people.some(p => p.id === id);
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i], n = '第 ' + (i + 1) + ' 項';
+      if ([...String(it.name || '')].length > 40) return n + '的名稱最多 40 個字';
+      if (!(num(it.amount) > 0)) return n + '的金額要大於 0';
+      const k = keysOf(it.parts);
+      if (!k.length) return n + '要選誰分';
+      if (!k.every(ok)) return n + '分的人不在成員名單裡';
+    }
+    return '';
+  }
+
+  /* 固定支出（v1.4）：plan＝{ freq: 'week'|'month'|'year', start: 'YYYY-MM-DD', day（每月幾號，1～31）, end（可以空白）, done（產生到哪一天）, stop }
+     回傳 done 之後、到今天（含）為止、還沒產生的日期；最多 max 個（很久沒人打開會一次補好幾筆） */
+  function occurrences(plan, t, max) {
+    const out = [], lim = max || 400, last = plan.end && plan.end < t ? plan.end : t;
+    if (!plan || plan.stop || !isDate(plan.start) || !['week', 'month', 'year'].includes(plan.freq)) return out;
+    const s = new Date(plan.start + 'T00:00:00Z'), y0 = s.getUTCFullYear(), m0 = s.getUTCMonth(), d0 = s.getUTCDate();
+    const day = Math.min(31, Math.max(1, Math.round(num(plan.day)) || d0));
+    const at = i => {
+      if (plan.freq === 'week') return ymd(new Date(s.getTime() + i * 7 * 864e5));
+      const y = plan.freq === 'year' ? y0 + i : y0 + Math.floor((m0 + i) / 12), m = plan.freq === 'year' ? m0 : (m0 + i) % 12;
+      const dim = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      return ymd(new Date(Date.UTC(y, m, Math.min(plan.freq === 'year' ? d0 : day, dim))));
+    };
+    for (let i = 0; i < 5000 && out.length < lim; i++) {
+      const d = at(i);
+      if (d > last) break;
+      if (d < plan.start || (plan.done && d <= plan.done)) continue;
+      out.push(d);
+    }
+    return out;
+  }
+  /* 固定支出產生的帳的編號：同一天只會有一筆，幾台裝置同時補也不會重複 */
+  const planEntryId = (pid, d) => ('r' + pid).slice(0, 30) + '_' + d.replace(/-/g, '');
+  /* 下一次是哪天（給畫面看）；沒有了回傳 '' */
+  function nextOccur(plan, t) {
+    const p = { ...plan, done: plan.done && plan.done > t ? plan.done : t, stop: false };
+    const far = new Date(new Date(t + 'T00:00:00Z').getTime() + 800 * 864e5);
+    const o = occurrences({ ...p }, ymd(far), 1);
+    return o[0] && (!plan.end || o[0] <= plan.end) ? o[0] : '';
+  }
+
+  /* 公費（v1.4）：一筆帳有沒有碰到公費（公費付的、分到公費的、轉給公費的） */
+  const touches = (e, fid) => !!fid && (keysOf(e.payers).includes(fid) || keysOf((e.split || {}).parts).includes(fid));
+  /* 收費項目每個人繳了多少（主幣別的分）：轉給公費、而且標了這個收費項目的轉帳 */
+  function duePaid(dueId, entries, fid, cur) {
+    const out = {};
+    for (const e of entries || []) {
+      if (e.deleted || e.due !== dueId || e.kind !== 'transfer' || check(e) || !keysOf(e.split.parts).includes(fid)) continue;
+      const k = keysOf(e.payers)[0];
+      out[k] = (out[k] || 0) + baseCents(e, cur);
+    }
+    return out;
+  }
+
+  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, hasBase, baseCents, check, cut, effect, balances, settle, nextPayer, stats, roster, parseNames, find, same, hash, defaultParts, baseOf, rateOf, roundMain, round6, curList, curLabel, curNameErr, lastRate, rebase, decOf, money, plain, isDate, newId, byDate, round2,
+    today, isFuture, counted, itemize, itemSum, itemErr, occurrences, planEntryId, nextOccur, touches, duePaid };
   if (typeof module !== 'undefined' && module.exports) module.exports = L;
   root.L = L;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -141,6 +141,16 @@ table.t td:first-child{overflow-wrap:anywhere;min-width:4.2em}
 .list.sorting{-webkit-user-select:none;user-select:none}
 .list>li.drag{position:relative;z-index:3;background:var(--surface);box-shadow:0 6px 18px var(--shade);border-radius:4px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:6px 0}.kv>span:nth-child(odd){color:var(--muted)}
+details.card>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;min-height:42px}
+details.card>summary::-webkit-details-marker{display:none}
+details.card>summary::before{content:'▸';color:var(--muted)}
+details.card[open]>summary::before{content:'▾'}
+.item{border:1.5px dashed var(--line);border-radius:6px;padding:8px;margin:8px 0}
+.item input{width:100%}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{border:1.5px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;min-height:38px;cursor:pointer;color:inherit;font:inherit}
+.chip.on{background:var(--hi);color:var(--on-hi);border-color:var(--hi-ink);font-weight:700}
+.steps{padding-left:22px;margin:8px 0}.steps li{margin:8px 0}
 .hidden{display:none!important}
 </style>
 </head>
