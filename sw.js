@@ -3,9 +3,9 @@
    畫面上按「有新版，點這裡更新」就換；沒按的話，下次打開自動換（app.js 送 'skip'）。
    Google 登入和 Firestore 都不經過這裡；帳目資料由 Firebase 自己存在手機上。
    改了網站檔案一定要把 NAME 的版號加一（和 app.js 的 VERSION 一樣），不然手機會一直用舊的。 */
-const NAME = 'es-1.4.2', VER = NAME.slice(3);
+const NAME = 'es-1.4.3', VER = NAME.slice(3);
 const FB = 'https://www.gstatic.com/firebasejs/13.5.1/';
-const OWN = ['./', 'index.html', 'firebase-config.js', 'logic.js', 'excel.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
+const OWN = ['./', 'index.html', 'firebase-config.js', 'logic.js', 'excel.js', 'store.js', 'drag-sort.js', 'drag-sort.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 const LIBS = ['firebase-app-compat.js', 'firebase-auth-compat.js', 'firebase-firestore-compat.js'].map(f => FB + f);
 
 self.addEventListener('install', e => {

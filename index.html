@@ -13,6 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="drag-sort.css">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="分得清">
 <style>
@@ -136,11 +137,12 @@ table.t td:first-child{overflow-wrap:anywhere;min-width:4.2em}
 .warnbox .btn{margin-top:8px}
 #conn{display:none;padding:8px 14px 8px 12px}
 #update{display:none;background:var(--hi);color:var(--on-hi);text-align:center;padding:9px;cursor:pointer;font-size:14.5px;font-weight:700}
-.grip{flex:none;align-self:stretch;width:46px;margin:-11px -2px -11px 0;border:0;background:none;color:var(--muted);font-size:22px;line-height:1;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.grip{flex:none;align-self:stretch;width:46px;margin:-11px -2px -11px 0;border:0;background:none;color:var(--muted);font-size:22px;line-height:1;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .grip:active{cursor:grabbing}
-.list.sorting{-webkit-user-select:none;user-select:none}
-.list>li.drag{position:relative;z-index:3;background:var(--surface);box-shadow:0 8px 22px var(--shade);border-radius:4px;will-change:transform}
-.list.sorting>li:not(.drag){position:relative;z-index:1}
+/* 拖拉排序（smooth-drag-sort，v1.4.3）：drag-sort.css 照 skill 原樣，這裡換成米黃手帳的顏色和圓角；深色模式跟著變數自動換 */
+:root{--ds-accent:var(--main);--ds-press-bg:var(--hi-soft);--ds-lift-bg:var(--surface)}
+.list>li.ds-lifted{border-radius:4px;box-shadow:0 10px 24px var(--shade)}
+.list>li.ds-lifted.ds-drop{box-shadow:0 0 0 transparent}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:6px 0}.kv>span:nth-child(odd){color:var(--muted)}
 details.card>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;min-height:42px}
 details.card>summary::-webkit-details-marker{display:none}
@@ -183,6 +185,7 @@ details.card[open]>summary::before{content:'▾'}
 <script src="logic.js"></script>
 <script src="excel.js"></script>
 <script src="store.js"></script>
+<script src="drag-sort.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

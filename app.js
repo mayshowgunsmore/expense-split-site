@@ -5,8 +5,8 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.4.2';
-  const BUILT = '2026-12-31 23:58'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
+  const VERSION = '1.4.3';
+  const BUILT = '2027-01-01 10:30'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -249,7 +249,7 @@
   }
   const gRow = (g, many) => '<li class="tap" tabindex="0" role="button" data-act="open" data-id="' + esc(g.id) + '"><div class="ico">' + esc((g.name || '?').slice(0, 1)) + '</div><div class="grow">' + esc(g.name) + '<div class="muted small">' + esc(L.curLabel(g.currency)) + (!S.local && roleName(g, meId()) !== '可編輯' ? '・' + roleName(g, meId()) : '') + '</div></div>'
     + (many ? grip(g.name) : '<span class="muted">›</span>') + '</li>';
-  const grip = name => '<button class="grip" data-grip aria-label="排序「' + esc(name) + '」：按住上下拖，或用上下鍵">≡</button>';
+  const grip = name => '<button class="grip ds-handle" data-grip aria-label="排序「' + esc(name) + '」：按住上下拖，或用上下鍵">≡</button>';
   function homeHtml() {
     let h = '';
     if (S.local && invited()) h += '<div class="card"><b>你收到一個群組邀請。</b><p class="muted small">本機模式不能加入群組，要改用 Google 登入。這台原本記的帳會留著，登入後可以搬進帳號。</p><div class="row"><button class="btn sm" data-act="join-no">不要</button><button class="btn primary sm" data-act="leave-local">登入並加入</button></div></div>';
@@ -1493,14 +1493,12 @@
   }
   $('#view').addEventListener('change', ev => { if (ev.target.id === 'imp-file' && ev.target.files && ev.target.files[0]) importFile(ev.target.files[0]); });
 
-  /* ---------- 拖拉排序：首頁群組（v1.3）、支出分類（v1.4.1）。按住右邊的 ≡ 半秒才浮起來（v1.4.2），再上下拖；
-     半秒內手指移開一小段就當成捲頁面。拖的那列浮起來跟著手指，其他列滑開讓位，放開滑回定位；拖到畫面上下邊緣會自動捲；
-     鍵盤用上下鍵（不用等）。系統設了「減少動態效果」就不播動畫 ---------- */
-  let drag = null, press = null, sortWarned = false, refocus = null;
-  const HOLD = 500, SLOP = 10; // 按住多久才浮起來（毫秒）、這之前手指移開多少就算捲動（像素）
-  const calm = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const SLIDE = 'transform .16s ease';
-  const frame = f => window.requestAnimationFrame ? requestAnimationFrame(f) : setTimeout(f, 16), unframe = n => window.cancelAnimationFrame ? cancelAnimationFrame(n) : clearTimeout(n);
+  /* ---------- 拖拉排序：首頁群組（v1.3）、支出分類（v1.4.1）。v1.4.3 起用 smooth-drag-sort（drag-sort.js、drag-sort.css，
+     從 mayshowgunsmore/ai-skills 原封不動複製，skill 更新時直接換檔；顏色在 index.html 設）。
+     手指按住 ≡ 半秒才浮起來（按著時那列慢慢變深、≡ 變主色），半秒內移開 8 像素就取消；滑鼠按下就能拖；
+     拖的時候只移畫面，放開滑進空位才換順序、才存；被來電、下拉通知打斷就放回原位不存；拖到邊緣自動捲；
+     鍵盤上下鍵、Home、End；浮起來時 Android 輕震；減少動態效果不播動畫 ---------- */
+  let sortWarned = false, refocus = null;
   function saveSort(ul) {
     const ids = [...ul.children].map(li => li.dataset.id).filter(Boolean);
     S.saveOrder(ids).catch(e => {
@@ -1515,86 +1513,17 @@
     if (cats) run(S.saveGroup(st.gid, { cats }));
   }
   const sorted1 = ul => ul.id === 'clist' ? saveCats(ul) : ul.id === 'glist' ? saveSort(ul) : null;
-  // 讓位動畫：記下換位前的位置，換完從舊位置滑到新位置
-  function slide(el, top) {
-    if (calm()) return;
-    el.style.transition = 'none'; el.style.transform = ''; // 還在滑的先停住，從現在看到的位置接著滑
-    const by = top - el.getBoundingClientRect().top; if (!by) return;
-    el.style.transform = 'translateY(' + by + 'px)';
-    el.getBoundingClientRect(); el.style.transition = SLIDE; el.style.transform = '';
-  }
-  function dragTo(cy) { // cy＝手指在畫面上的位置
-    const { li, ul } = drag, y = cy + scrollY;
-    let dy = y - drag.y;
-    for (; ;) { // 拖過上一列或下一列的一半就換位置
-      const prev = li.previousElementSibling, next = li.nextElementSibling;
-      if (dy < 0 && prev && -dy > prev.offsetHeight / 2) { const t = prev.getBoundingClientRect().top, h = prev.offsetHeight; ul.insertBefore(li, prev); slide(prev, t); drag.y -= h; dy += h; drag.moved = true; }
-      else if (dy > 0 && next && dy > next.offsetHeight / 2) { const t = next.getBoundingClientRect().top, h = next.offsetHeight; ul.insertBefore(next, li); slide(next, t); drag.y += h; dy -= h; drag.moved = true; }
-      else break;
-    }
-    li.style.transform = 'translateY(' + dy + 'px)' + (calm() ? '' : ' scale(1.02)');
-  }
-  // 拖到上下邊緣（標題列下面、分頁列上面）自動捲
-  function edgeScroll() {
-    if (!drag) return;
-    const hd = document.querySelector('header'), tb = $('#tabs'), top = hd ? hd.getBoundingClientRect().bottom : 0;
-    const bot = tb && !tb.classList.contains('hidden') ? tb.getBoundingClientRect().top : innerHeight, z = 48, cy = drag.cy;
-    const v = cy < top + z ? -Math.ceil((top + z - cy) / 4) : cy > bot - z ? Math.ceil((cy - bot + z) / 4) : 0;
-    if (v) { const s0 = scrollY; scrollBy(0, v); if (scrollY !== s0) dragTo(cy); }
-    drag.raf = frame(edgeScroll);
-  }
-  document.addEventListener('pointerdown', ev => {
-    const g = ev.target.closest && ev.target.closest('[data-grip]'); if (!g || drag || press || ev.button > 0) return;
-    ev.preventDefault();
-    press = { g, li: g.closest('li'), pid: ev.pointerId, x: ev.clientX, y: ev.clientY, cy: ev.clientY, t: setTimeout(lift, HOLD) };
-  });
-  const unpress = () => { if (press) { clearTimeout(press.t); press = null; } if (late && !drag && !sheetEl()) render(); };
-  // 按滿半秒：那列浮起來，開始拖
-  function lift() {
-    const { g, li, pid, cy } = press; press = null;
-    if (!li.isConnected) return;
-    try { g.setPointerCapture(pid); } catch { }
-    if (li._settle) { clearTimeout(li._settle); li._settle = null; }
-    li.style.transition = 'none';
-    drag = { li, ul: li.parentNode, y: cy + scrollY, cy, pid, moved: false };
-    li.classList.add('drag'); drag.ul.classList.add('sorting');
-    dragTo(cy);
-    drag.raf = frame(edgeScroll);
-    try { if (navigator.vibrate) navigator.vibrate(12); } catch { } // Android 輕震一下；iPhone 沒有這個功能，就不震
-  }
-  document.addEventListener('pointermove', ev => {
-    if (press && ev.pointerId === press.pid) { // 還沒滿半秒：移開太多就當成捲動
-      if (Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > SLOP) unpress(); else press.cy = ev.clientY;
-      return;
-    }
-    if (!drag || ev.pointerId !== drag.pid) return;
-    ev.preventDefault(); drag.cy = ev.clientY; dragTo(ev.clientY);
-  }, { passive: false });
-  // ≡ 允許上下捲（touch-action: pan-y）；浮起來之後由這裡擋住，手指拖的時候頁面不跟著捲
-  document.addEventListener('touchmove', ev => { if (drag && ev.cancelable) ev.preventDefault(); }, { passive: false });
-  document.addEventListener('contextmenu', ev => { if (ev.target.closest && ev.target.closest('[data-grip]')) ev.preventDefault(); }); // 長按不跳選單
-  const endDrag = ev => {
-    if (press && ev.pointerId === press.pid) return unpress(); // 還沒滿半秒就放開或開始捲：什麼都不做
-    if (!drag || ev.pointerId !== drag.pid) return;
-    const { li, ul, moved, raf } = drag; drag = null; unframe(raf);
-    ul.classList.remove('sorting');
-    const done = () => { li._settle = null; li.classList.remove('drag'); li.style.transition = li.style.transform = ''; };
-    if (calm()) done(); else { li.style.transition = SLIDE; li.style.transform = ''; li._settle = setTimeout(done, 180); } // 放開滑回定位
-    if (moved) sorted1(ul);
-    if (late && !sheetEl()) setTimeout(() => { if (!drag && late && !sheetEl()) render(); }, calm() ? 0 : 190);
-  };
-  document.addEventListener('pointerup', endDrag);
-  document.addEventListener('pointercancel', endDrag);
-  document.addEventListener('keydown', ev => {
-    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
-    const g = ev.target.closest && ev.target.closest('[data-grip]'); if (!g) return;
-    ev.preventDefault();
-    const li = g.closest('li'), ul = li.parentNode, o = ev.key === 'ArrowUp' ? li.previousElementSibling : li.nextElementSibling;
-    if (!o) return;
-    const t = o.getBoundingClientRect().top;
-    if (ev.key === 'ArrowUp') ul.insertBefore(li, o); else ul.insertBefore(o, li);
-    slide(o, t); g.focus();
-    refocus = { ul: ul.id, id: li.dataset.id, at: Date.now() }; sorted1(ul); keepFocus();
+  // 清單用選擇器字串：事件掛在 document，整頁重畫後不用再接一次
+  const sorter = makeSortable('#clist, #glist', {
+    handle: '[data-grip]',
+    avoid: 'header, #tabs, #fab', // 上面的標題列、下面的分頁列和「記一筆」按鈕：自動捲動時避開
+    vibrate: true,
+    onSort(rows, { item, by }) {
+      const ul = item.parentNode;
+      if (by === 'keyboard') refocus = { ul: ul.id, id: item.dataset.id, at: Date.now() };
+      sorted1(ul); if (by === 'keyboard') keepFocus();
+    },
+    onIdle() { if (late && !sheetEl()) render(); }, // 拖的時候資料有變：拖完再補畫
   });
   // 存完重畫後，游標放回剛剛那個手把（鍵盤排序用）
   function keepFocus() {
@@ -1602,6 +1531,7 @@
     const { ul, id } = refocus, el = [...document.querySelectorAll('#' + ul + ' [data-grip]')].find(g => g.closest('li').dataset.id === id);
     if (el && document.activeElement !== el) el.focus();
   }
+
   function editPersonSelf() {
     const d = D(), name = S.me().name;
     const el = sheet('<h2>新增我</h2><label class="f"><span>在這個群組裡的名字</span><input type="text" id="s-name" maxlength="40" value="' + esc(name) + '"></label><div class="err" id="s-err"></div><div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn primary" data-x="ok">新增</button></div>');
@@ -1639,7 +1569,7 @@
   $('#view').addEventListener('input', ev => { if (/^g-/.test(ev.target.id)) st.form = true; });
   $('#view').addEventListener('change', ev => { if (/^g-/.test(ev.target.id)) st.form = true; });
   const redraw = () => {
-    if (sheetEl() || st.form || drag || press) late = true;
+    if (sheetEl() || st.form || sorter.busy()) late = true;
     else if (document.activeElement && document.activeElement.id === 'f-q') { late = true; redrawList(); } // 正在打搜尋字：只換清單，離開搜尋框再整頁補畫
     else render();
   };
