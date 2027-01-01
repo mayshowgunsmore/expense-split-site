@@ -5,8 +5,8 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.4.3';
-  const BUILT = '2027-01-01 10:30'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
+  const VERSION = '1.4.4';
+  const BUILT = '2027-01-01 11:03'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -510,7 +510,7 @@
       h += '</div>';
       const cats = g.cats || [];
       h += '<div class="card"><div class="row"><h2 class="grow">支出分類</h2><button class="btn sm primary" data-act="cat-add">＋ 新增</button></div><ul class="list" id="clist">'
-        + cats.map((c, i) => '<li data-id="' + esc(c.id) + '"><div class="grow">' + esc(c.name) + '</div><button class="btn sm" data-act="cat-edit" data-i="' + i + '">改</button>' + (cats.length > 1 ? grip(c.name) : '') + '</li>').join('')
+        + cats.map((c, i) => '<li data-id="' + esc(c.id) + '"><div class="grow">' + esc(c.name) + '</div><button class="btn sm" data-act="cat-edit" data-i="' + i + '">更改</button>' + (cats.length > 1 ? grip(c.name) : '') + '</li>').join('')
         + '</ul><p class="muted small">' + (cats.length > 1 ? '按住右邊的 ≡ 上下拖，可以排分類的順序。' : '') + '刪掉的分類，原本的帳目會顯示成「其他」。</p></div>';
       // 固定支出（v1.4）
       const plans = d.plans || [], t = today();
@@ -1128,7 +1128,7 @@
 
   function editCat(i) {
     const g = D().group, cats = (g.cats || []).slice(), c = i == null ? null : cats[i];
-    const el = sheet('<h2>' + (c ? '修改分類' : '新增分類') + '</h2><label class="f"><span>名稱</span><input type="text" id="c-name" maxlength="20" value="' + esc(c ? c.name : '') + '"></label><div class="err" id="c-err"></div><div class="actions">'
+    const el = sheet('<h2>' + (c ? '修改分類' : '新增分類') + '</h2><label class="f"><span>名稱</span><input type="text" id="c-name" maxlength="20" value="' + esc(c ? c.name : '') + '"></label><div class="err" id="c-err"></div><div class="actions r13">'
       + (c ? '<button class="btn danger" data-x="del">刪除</button>' : '<button class="btn" data-x="cancel">取消</button>') + '<button class="btn primary" data-x="save">儲存</button></div>');
     el.addEventListener('click', async ev => {
       const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;

@@ -116,6 +116,8 @@ input[type=checkbox],input[type=radio]{width:20px;height:20px;margin:2px;flex:no
 .sheet>h2,#ee>h2{margin:2px 0 10px;font-size:19px;font-weight:900}
 .sheet .actions{display:flex;gap:10px;margin-top:14px;position:sticky;bottom:0;background:var(--paper);padding:8px 0 calc(env(safe-area-inset-bottom) + 18px)}
 .sheet .actions .btn{flex:1}
+.sheet .actions.r13 .btn{box-sizing:border-box;min-width:0;flex:0 0 calc(25% - 2.5px)}
+.sheet .actions.r13 .btn.primary{flex-basis:calc(75% - 7.5px)}
 .sheet-bg.ask{z-index:25;align-items:center;padding:16px}
 .sheet-bg.ask .sheet{max-width:420px;border:2px solid var(--line);border-radius:8px}
 .sheet-bg.ask .actions{padding-bottom:16px}
