@@ -5,8 +5,8 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.4.4';
-  const BUILT = '2027-01-01 11:03'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
+  const VERSION = '1.5.0';
+  const BUILT = '2027-01-01 11:55'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -125,6 +125,11 @@
   const roleOf = () => S.local ? 'admin' : ((D().group || {}).access || {})[meId()] || '';
   const archived = () => !!(D().group && D().group.archived);
   const canEdit = () => !archived() && ['admin', 'edit'].includes(roleOf());
+  /* v1.5：非管理員只能新增「自己」一位（編號固定 u-<登入編號>、直接對上自己），也只能改、刪、救回那一位；
+     它要是對上別人了，就只剩管理員能動。以前加的成員沒有 by，一律算管理員的 */
+  const selfPid = () => 'u-' + meId();
+  const isMine = p => !!p && !S.local && p.id === selfPid() && p.by === meId() && (!p.uid || p.uid === meId());
+  const canManage = p => canEdit() && !!p && (isAdmin() || isMine(p));
   const roWhy = () => archived() ? '這個群組已經封存，只能看。' + (isAdmin() ? '要改的話，先到「設定」解除封存。' : '') : '你在這個群組是「僅檢視」，只能看，不能改。';
   const NEED14 = '要先更新資料庫規則（v1.4）才能用這個功能，請告訴網站擁有者。';
   const has14 = () => S.local || D().rules14 !== false;
@@ -337,7 +342,7 @@
       + '<div class="amt"><div>' + L.money(L.baseCents(e, c), c) + '</div>' + orig + (ef ? '<div class="small ' + (ef > 0 ? 'pos' : 'neg') + '">我 ' + L.money(ef, c, true) + '</div>' : '') + '</div></li>';
   }
   /* 還沒對上名字的人：選名字或新增自己 */
-  function claimHtml() {
+  function claimHtml(noAdd) {
     if (S.local) return '';
     const d = D(), me = meId();
     if (mePerson()) return '';
@@ -347,7 +352,7 @@
     if (archived()) return '';
     return '<div class="card"><b>你在這個群組裡是誰？</b><p class="muted small">選你的名字，管理員同意後就會對上；名單裡沒有你就新增自己。</p><div class="row" style="flex-wrap:wrap;gap:6px">'
       + free.map(p => '<button class="btn sm" data-act="claim" data-id="' + esc(p.id) + '">' + esc(p.name) + '</button>').join('')
-      + (canEdit() ? '<button class="btn sm" data-act="add-me">名單沒有我：新增我</button>' : '') + '</div></div>';
+      + (canEdit() && !noAdd ? '<button class="btn sm" data-act="add-me">名單沒有我：新增我</button>' : '') + '</div></div>';
   }
 
   /* 結算用的資料：有公費時，平常不含公費（碰到公費的帳先不算，成員之間互相結清）；按「結清公費」才連公費一起算 */
@@ -415,13 +420,15 @@
   function peopleHtml() {
     if (waiting() && !D().people.length) return waiting();
     const d = D(), adm = isAdmin(), g = d.group;
-    let h = '<div class="card tape"><div class="row"><h2 class="grow">成員（' + d.people.length + '）</h2>' + (canEdit() ? '<button class="btn sm" data-act="bulk">貼上名單</button><button class="btn sm primary" data-act="add-person">＋ 新增</button>' : '') + '</div><ul class="list">';
+    const addBtns = !canEdit() ? '' : adm ? '<button class="btn sm" data-act="bulk">貼上名單</button><button class="btn sm primary" data-act="add-person">＋ 新增</button>'
+      : !mePerson() ? '<button class="btn sm primary" data-act="add-me">＋ 新增我</button>' : '';
+    let h = claimHtml(!adm) + '<div class="card tape"><div class="row"><h2 class="grow">成員（' + d.people.length + '）</h2>' + addBtns + '</div><ul class="list">';
     for (const p of d.people) {
       const tag = p.fund ? '<span class="pill">公費</span>' : p.uid ? (p.uid === meId() ? '<span class="pill">我</span>' : '<span class="pill">已登入</span>') : p.claim ? '<span class="pill wait">申請中</span>' : '';
       h += '<li class="tap" tabindex="0" role="button" data-act="person" data-id="' + esc(p.id) + '"><div class="ico">' + esc(p.name.slice(0, 1)) + '</div><div class="grow">' + esc(p.name) + ' ' + tag
         + '<div class="muted small">' + (p.fund ? '大家繳的錢、公費付的帳都記在這裡' : '預設 ' + L.round2(L.num(p.share) || 1) + ' 份' + (p.uid && p.acct ? '・' + esc(p.acct) : '')) + '</div></div><span class="muted">›</span></li>';
     }
-    h += '</ul><p class="muted small">預設份數：新增一筆時每個人預設分幾份（例如帶小孩的家庭算 1.5 份）。</p></div>';
+    h += '</ul><p class="muted small">預設份數：新增一筆時每個人預設分幾份（例如帶小孩的家庭算 1.5 份），每一筆記帳時都還能再改。' + (S.local || adm ? '' : '名字和預設份數只有管理員和新增那一位的人能改。') + '</p></div>';
     if (S.local) return h + '<div class="card"><p class="muted small">本機模式不能邀請別人。要一起記帳，先用 Google 登入，再把群組搬進帳號。</p></div>';
     const claims = d.people.filter(p => p.claim);
     if (adm && claims.length && canEdit()) h += '<div class="card"><div class="row"><h2 class="grow">認領申請</h2>' + (claims.length > 1 ? '<button class="btn sm primary" data-act="approve-all">全部同意（' + claims.length + '）</button>' : '') + '</div><ul class="list">' + claims.map(p => '<li><div class="grow"><b>' + esc(p.claimName || '某個帳號') + '</b> 想認領「' + esc(p.name) + '」</div><button class="btn sm" data-act="deny" data-id="' + esc(p.id) + '">拒絕</button><button class="btn sm primary" data-act="approve" data-id="' + esc(p.id) + '">同意</button></li>').join('') + '</ul></div>';
@@ -1015,11 +1022,11 @@
   /* ---------- 最近刪除 ---------- */
   function reviveEntry(gid, x) { const { id, deleted, delBy, delAt, ...back } = x; return run(S.saveEntry(gid, id, back), '已救回「' + (x.title || L.KINDS[x.kind]) + '」').then(() => addLog({ k: 'entry', id, n: x.title || L.KINDS[x.kind], a: '救回' })); }
   function binSheet() {
-    const d = D(), c = cur(), gid = st.gid, gone = d.allPeople.filter(p => p.deleted), bin = d.bin || [];
+    const d = D(), c = cur(), gid = st.gid, adm = isAdmin(), gone = d.allPeople.filter(p => p.deleted && (adm || isMine(p))), bin = d.bin || [];
     const el = sheet('<h2>最近刪除</h2>'
       + (bin.length ? '<div class="card"><h2>帳目</h2><ul class="list">' + bin.slice(0, 100).map(x => '<li><div class="grow">' + esc(x.title || L.KINDS[x.kind]) + '　' + L.plain(x.amount, x.currency || c) + ' ' + esc(x.currency || c) + '<div class="muted small">' + esc(x.date || '') + (x.delAt ? '・' + esc(acctName(x.delBy) || '有人') + ' ' + when(x.delAt) + ' 刪的' : '') + '</div></div><button class="btn sm" data-e="' + esc(x.id) + '">救回</button></li>').join('') + '</ul></div>' : '')
       + (gone.length ? '<div class="card"><h2>成員</h2><ul class="list">' + gone.map(p => '<li><div class="grow">' + esc(p.name) + '</div><button class="btn sm" data-p="' + esc(p.id) + '">救回</button></li>').join('') + '</ul></div>' : '')
-      + (bin.length || gone.length ? '<p class="muted small">刪掉的都會留在這裡，能編輯的人都能救回。</p>' : '<p class="muted">沒有刪除過的帳目或成員。</p>')
+      + (bin.length || gone.length ? '<p class="muted small">刪掉的都會留在這裡。帳目能編輯的人都能救回；成員' + (adm ? '管理員都能救回。' : '只能救回你自己新增的那一位，其他的請管理員救回。') + '</p>' : '<p class="muted">沒有刪除過的帳目或成員。</p>')
       + '<div class="actions"><button class="btn" data-x="close">關閉</button></div>');
     el.addEventListener('click', async ev => {
       const t = ev.target.dataset || {};
@@ -1028,6 +1035,7 @@
       else if (t.p) {
         const p = gone.find(q => q.id === t.p);
         if (D().people.some(q => q.name === p.name)) return toast('已經有同名的「' + p.name + '」，先把現在那個改名再救回');
+        if (!adm && p.uid === meId() && mePerson()) return toast('你已經對上「' + mePerson().name + '」了，一次只能有一位');
         await run(S.savePerson(gid, p.id, { deleted: false }), '已救回「' + p.name + '」');
         addLog({ k: 'person', id: p.id, n: p.name, a: '救回' });
       } else return;
@@ -1038,10 +1046,12 @@
   /* ---------- 成員、分類、群組 ---------- */
   function editPerson(id) {
     const d = D(), gid = st.gid, p = id ? d.people.find(x => x.id === id) : null, adm = isAdmin();
-    if (!canEdit()) {
-      if (!p) return toast(roWhy());
-      return sheet('<h2>' + esc(p.name) + '</h2><p class="muted small">' + (p.fund ? '公費' : '預設 ' + L.round2(L.num(p.share) || 1) + ' 份') + (p.uid && p.acct ? '・已對上帳號：' + esc(p.acct) : '') + '</p><p class="muted small">' + esc(roWhy()) + '</p><div class="actions"><button class="btn primary" data-x="close">關閉</button></div>', el => el.addEventListener('click', ev => { if (ev.target.dataset && ev.target.dataset.x) closeSheet(); }));
+    if (!p && !id) {
+      if (!canEdit()) return toast(roWhy());
+      if (!adm) return mePerson() ? toast('你已經對上「' + mePerson().name + '」了；新增成員請找管理員') : editPersonSelf();
     }
+    if (!p && id) return;
+    if (p && !canManage(p)) return viewPerson(p);
     const inUse = k => d.entries.some(e => (e.payers && L.num(e.payers[k]) > 0) || (e.split && e.split.parts && L.num(e.split.parts[k]) > 0)), used = p && inUse(p.id);
     const el = sheet('<h2>' + (p ? '修改成員' : '新增成員') + '</h2><label class="f"><span>名字</span><input type="text" id="p-name" maxlength="40" value="' + esc(p ? p.name : '') + '"></label>'
       + (p && p.fund ? '<p class="muted small">這是公費模式的「公費」，可以改名字；要拿掉的話，到「設定」關閉公費模式。</p><input type="hidden" id="p-share" value="1">' : '<label class="f"><span>預設份數</span><input type="text" id="p-share" inputmode="decimal" value="' + esc(p ? (p.share || 1) : 1) + '"></label>')
@@ -1053,8 +1063,9 @@
       if (x === 'cancel') return closeSheet();
       if (x === 'unlink') { if (await confirmBox('「' + p.name + '」解除對上的帳號？帳目不會變。', '解除')) { closeSheet(); run(S.unlink(gid, p.id), '已解除').then(() => addLog({ k: 'person', id: p.id, n: p.name, a: '解除對上帳號', d: { 帳號: [p.acct || '', ''] } }), () => { }); } return; }
       if (x === 'del') {
-        if (p.uid && !adm) { err.textContent = '已經對上帳號的成員，只有管理員能刪。'; return; }
-        if (!(await confirmBox(used ? '「' + p.name + '」有出現在帳目裡。刪掉後名字會從清單拿掉，但舊帳目和結餘照算，結算頁會顯示成「已刪除」。刪錯了可以在「最近刪除」救回。確定刪除？' : '刪除「' + p.name + '」？', '刪除', true))) return;
+        if (p.uid && !adm && p.uid !== meId()) { err.textContent = '已經對上帳號的成員，只有管理員能刪。'; return; }
+        const back = '刪錯了可以到「設定 > 最近刪除」救回' + (isMine(p) ? '，或再按一次「新增我」找回同一位' : '') + '。';
+        if (!(await confirmBox(used ? '「' + p.name + '」有出現在帳目裡。刪掉後名字會從清單拿掉，但舊帳目和結餘照算，結算頁會顯示成「已刪除」。' + back + '確定刪除？' : '確定刪除「' + p.name + '」？' + back, '刪除', true))) return;
         closeSheet();
         await run(S.savePerson(gid, p.id, { deleted: true }));
         addLog({ k: 'person', id: p.id, n: p.name, a: '刪除' });
@@ -1072,9 +1083,44 @@
       }
       closeSheet();
       if (p) { const dd = diffObj({ 名字: p.name, 份數: String(L.round2(L.num(p.share) || 1)) }, { 名字: name, 份數: String(L.round2(share)) }); run(S.savePerson(gid, p.id, { name, share }), '已更新').then(() => { if (Object.keys(dd).length) addLog({ k: 'person', id: p.id, n: name, a: '修改', d: dd }); }, () => { }); }
-      else { const nid = L.newId(20); run(S.savePerson(gid, nid, { name, share, uid: null, order: d.people.length, at: Date.now() }), '已新增').then(() => addLog({ k: 'person', id: nid, n: name, a: '新增' }), () => { }); }
+      else { const nid = L.newId(20); run(S.savePerson(gid, nid, { name, share, uid: null, order: d.people.length, at: Date.now(), ...(S.local ? {} : { by: meId() }) }), '已新增').then(() => addLog({ k: 'person', id: nid, n: name, a: '新增' }), () => { }); }
     });
     setTimeout(() => el.querySelector('#p-name').focus(), 50);
+  }
+
+  /* v1.5：看得到、改不了的成員（僅檢視，或不是自己新增的那一位）；還沒對上名字的人可以在這裡申請「這是我」 */
+  function viewPerson(p) {
+    const me = S.local ? '' : meId(), free = !p.uid && !p.claim && !p.fund;
+    const why = !canEdit() ? roWhy() : p.id === selfPid() && p.uid && p.uid !== me ? '這位已經對上別人的帳號，只有管理員能改名字、份數或刪除。' : '這位不是你新增的，只有管理員能改名字、份數或刪除。';
+    const btns = (!S.local && !archived() && free && !mePerson() ? '<button class="btn primary" data-x="claim">這是我（申請對上）</button>' : '')
+      + (!S.local && p.claim === me ? '<button class="btn" data-x="claim-cancel">取消申請</button>' : '')
+      + (!S.local && canEdit() && p.uid === me ? '<button class="btn" data-x="unlink">這不是我（取消對上）</button>' : '');
+    const el = sheet('<h2>' + esc(p.name) + '</h2><p class="muted small">' + (p.fund ? '公費' : '預設 ' + L.round2(L.num(p.share) || 1) + ' 份') + (p.uid && p.acct ? '・已對上帳號：' + esc(p.acct) : p.claim ? '・有人申請認領中' : '') + '</p>'
+      + (free && !mePerson() && !S.local ? '<p class="muted small">申請後要等管理員同意才會對上。</p>' : '') + '<p class="muted small">' + esc(why) + '</p>'
+      + '<div class="actions" style="flex-direction:column">' + btns + '<button class="btn" data-x="close">關閉</button></div>');
+    el.addEventListener('click', async ev => {
+      const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
+      if (x === 'close') return closeSheet();
+      if (x === 'claim') { closeSheet(); return run(S.requestClaim(st.gid, p.id), '已送出申請，等管理員同意'); }
+      if (x === 'claim-cancel') { closeSheet(); return run(S.requestClaim(st.gid, p.id, true), '已取消'); }
+      if (x === 'unlink' && await confirmBox('「' + p.name + '」解除對上的帳號？帳目不會變。', '解除')) { closeSheet(); run(S.unlink(st.gid, p.id), '已解除').then(() => addLog({ k: 'person', id: p.id, n: p.name, a: '解除對上帳號', d: { 帳號: [p.acct || '', ''] } }), () => { }); }
+    });
+  }
+  /* v1.5：管理員直接把已加入的帳號對上一個名字，不用他申請 */
+  function linkSheet(u) {
+    const d = D(), g = d.group, gid = st.gid, nm = (g.names || {})[u] || '帳號', free = d.people.filter(p => !p.uid && !p.fund);
+    const el = sheet('<h2>「' + esc(nm) + '」對上哪個名字？</h2><ul class="list">' + free.map(p => '<li class="tap" tabindex="0" role="button" data-p="' + esc(p.id) + '"><div class="grow">' + esc(p.name) + (p.claim ? ' <span class="pill wait">' + esc(p.claimName || '有人') + ' 申請中</span>' : '') + '</div><span class="muted">›</span></li>').join('') + '</ul>'
+      + '<p class="muted small">對上後他就直接是這個名字，帳目不會變；要改可以在成員頁解除。</p><div class="actions"><button class="btn" data-x="cancel">取消</button></div>');
+    el.addEventListener('click', async ev => {
+      if (ev.target.dataset && ev.target.dataset.x) return closeSheet();
+      const li = ev.target.closest('[data-p]'); if (!li) return;
+      const p = free.find(q => q.id === li.dataset.p); if (!p) return;
+      if (!(await confirmBox('把「' + nm + '」對上「' + p.name + '」？', '對上'))) return;
+      closeSheet();
+      try { await run(S.savePerson(gid, p.id, { uid: u, acct: nm, claim: null, claimName: null }), '已對上「' + p.name + '」'); } catch { return; }
+      for (const q of D().people.filter(q => q.claim === u && q.id !== p.id)) S.savePerson(gid, q.id, { claim: null, claimName: null }).catch(() => { });
+      addLog({ k: 'person', id: p.id, n: p.name, a: '對上帳號', d: { 帳號: ['', nm] } });
+    });
   }
 
   /* 一次貼上名單：班級、社團不用一個一個加 */
@@ -1185,12 +1231,14 @@
     const opt = (v, t) => r === v ? '' : '<button class="btn" data-x="' + v + '">' + t + '</button>';
     const el = sheet('<h2>' + esc(nm) + '</h2><p class="muted small">目前：' + roleName(g, u) + '</p><div class="actions" style="flex-direction:column">'
       + opt('admin', '改成管理員（可以邀請、同意認領、刪群組）') + opt('edit', '改成可編輯（能記帳、改帳）') + opt('view', '改成僅檢視（只能看）')
+      + (!D().people.some(p => p.uid === u) && D().people.some(p => !p.uid && !p.fund) ? '<button class="btn" data-x="link">對上名字（不用他申請）</button>' : '')
       + (g.owner === meId() ? '<button class="btn" data-x="hand">把群組移交給他</button>' : '')
       + '<button class="btn danger" data-x="kick">移出群組</button><button class="btn" data-x="cancel">取消</button></div>');
     el.addEventListener('click', ev => {
       const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
       if (x === 'kick') return kickSheet(u);
       if (x === 'hand') return handSheet(u);
+      if (x === 'link') return linkSheet(u);
       closeSheet();
       if (x === 'cancel') return;
       if (x === 'view' && !has14()) return toast(NEED14);
@@ -1532,17 +1580,22 @@
     if (el && document.activeElement !== el) el.focus();
   }
 
+  /* 新增我：編號固定 u-<登入編號>，一個帳號只有一位；刪掉後再按一次會找回同一位（帳目接得上） */
   function editPersonSelf() {
-    const d = D(), name = S.me().name;
-    const el = sheet('<h2>新增我</h2><label class="f"><span>在這個群組裡的名字</span><input type="text" id="s-name" maxlength="40" value="' + esc(name) + '"></label><div class="err" id="s-err"></div><div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn primary" data-x="ok">新增</button></div>');
+    const d = D(), me = meId(), pid = selfPid(), ex = d.allPeople.find(p => p.id === pid);
+    if (mePerson()) return toast('你已經對上「' + mePerson().name + '」了');
+    if (ex && ex.uid && ex.uid !== me) return toast('你之前新增的「' + ex.name + '」已經對上別人的帳號，請管理員處理');
+    const el = sheet('<h2>' + (ex ? '找回我' : '新增我') + '</h2>' + (ex ? '<p class="muted small">你之前新增過「' + esc(ex.name) + '」，會用回同一位，之前的帳目和結餘都接得上。</p>' : '')
+      + '<label class="f"><span>在這個群組裡的名字</span><input type="text" id="s-name" maxlength="40" value="' + esc(ex ? ex.name : S.me().name) + '"></label><p class="muted small">新增後直接對上你的帳號，不用等管理員同意。每個人只能新增自己這一位。</p><div class="err" id="s-err"></div><div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn primary" data-x="ok">' + (ex ? '找回' : '新增') + '</button></div>');
     el.addEventListener('click', ev => {
       const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
       if (x === 'cancel') return closeSheet();
       const n = el.querySelector('#s-name').value.trim();
       if (!n) { el.querySelector('#s-err').textContent = '要填名字'; return; }
-      if (d.people.some(p => p.name === n)) { el.querySelector('#s-err').textContent = '已經有同名的成員；是你的話，請用上面的名字申請認領'; return; }
+      if (d.people.some(p => p.name === n && p.id !== pid)) { el.querySelector('#s-err').textContent = '已經有同名的成員；是你的話，請點那個名字申請對上'; return; }
       closeSheet();
-      run(S.savePerson(st.gid, L.newId(20), { name: n, share: 1, uid: meId(), acct: S.me().name, order: d.people.length, at: Date.now() }), '已新增');
+      const o = { name: n, uid: me, acct: S.me().name, by: me, deleted: false, claim: null, claimName: null, ...(ex ? {} : { share: 1, order: d.people.length, at: Date.now() }) };
+      run(S.savePerson(st.gid, pid, o), ex ? '已找回「' + n + '」' : '已新增').then(() => addLog({ k: 'person', id: pid, n, a: ex ? '救回' : '新增' }), () => { });
     });
   }
   function download(name, blob) {
