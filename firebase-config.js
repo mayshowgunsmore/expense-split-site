@@ -11,3 +11,7 @@ window.FIREBASE_CONFIG = {
   messagingSenderId: "943384532217",
   appId: "1:943384532217:web:242369f3f71514e2007e28"
 };
+/* Google Identity Services 用的網頁用戶端 ID（OAuth Web Client ID，可公開、不是密鑰；
+   用於繞開 firebaseapp.com 中繼頁，解決 iOS Safari 跨網域登入錯誤） */
+window.GOOGLE_CLIENT_ID = "943384532217-grrf478l4pij33s9olbb10c7054gqf74.apps.googleusercontent.com";
+

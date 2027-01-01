@@ -23,6 +23,7 @@ window.Store = (() => {
   let old14 = false; // 資料庫規則還沒更新到 v1.4（查詢被拒絕過）
   let order = null, offOrder = null; // 首頁群組的排序（群組編號的清單）
   let groups = new Map(), offGroups = null, linked = null, cur = null; // cur = { gid, people, entries, bin, invites, offs, gotP, gotE }
+  let gsiP = null, gsiInit = false, gsiOnErr = null;
   /* 有沒有連上資料庫：沒網路、訊號差、今天的免費額度用完，Firebase 都不會報錯，只會一直給這台存著的資料 */
   let lost = 0; // 什麼時候斷的
   const setLink = ok => { if (ok !== linked) { linked = ok; if (!ok) lost = Date.now(); if (H.link) H.link(ok); } };
@@ -37,6 +38,7 @@ window.Store = (() => {
     return user ? { uid: user.uid, name: user.displayName || (user.email || '').split('@')[0] || '我', email: user.email } : { uid: null, name: '' };
   }
   const hasConfig = () => !!(window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.projectId);
+  const gsiClientId = () => (typeof window !== 'undefined' && typeof window.GOOGLE_CLIENT_ID === 'string' && window.GOOGLE_CLIENT_ID.trim()) || '';
   const cloudReady = () => { const c = window.FIREBASE_CONFIG; return !!(c && c.projectId && window.firebase && firebase.auth && firebase.firestore); };
   const askPersist = () => { try { if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); } catch { } };
 
@@ -499,18 +501,81 @@ window.Store = (() => {
     if (/unauthorized-domain/.test(c)) return '這個網址還沒加進 Firebase 的已授權網域，請找網站擁有者。';
     if (/popup-blocked/.test(c)) return '瀏覽器擋住了登入視窗，請允許這個網站跳出視窗，再按一次登入。';
     if (/operation-not-supported|web-storage-unsupported/.test(c)) return '這裡不能用 Google 登入，請用 Safari 或 Chrome 打開這個網址。';
+    if (/invalid-credential|account-exists-with-different-credential/.test(c)) return 'Google 登入驗證失敗，請再試一次，或改用下方傳統視窗登入。';
     if (/network/.test(c)) return '連不到 Google，請檢查網路後再試一次。';
     return '登入沒有成功，請再試一次。';
   }
+  async function signInWithToken(idToken) {
+    if (!idToken || !auth) return '登入沒有成功，請再試一次。';
+    try {
+      const cred = firebase.auth.GoogleAuthProvider.credential(idToken);
+      await auth.signInWithCredential(cred);
+      return '';
+    } catch (e) { return signInWhy(e); }
+  }
+  function loadGsi() {
+    if (window.google && google.accounts && google.accounts.id) return Promise.resolve(true);
+    if (gsiP) return gsiP;
+    gsiP = new Promise(res => {
+      const el = document.createElement('script');
+      let done = false;
+      const fin = ok => { if (done) return; done = true; clearTimeout(tm); if (!ok) gsiP = null; res(ok); };
+      const tm = setTimeout(() => fin(false), 10000);
+      el.src = 'https://accounts.google.com/gsi/client';
+      el.async = true; el.defer = true;
+      el.onload = () => fin(!!(window.google && google.accounts && google.accounts.id));
+      el.onerror = () => { el.remove(); fin(false); };
+      document.head.appendChild(el);
+    });
+    return gsiP;
+  }
+  async function mountGoogleBtn(box, onErr) {
+    const cid = gsiClientId();
+    if (!cid || !box || !auth) return false;
+    gsiOnErr = onErr || null;
+    const ok = await loadGsi();
+    if (!ok || !box.isConnected || !window.google || !google.accounts || !google.accounts.id) return false;
+    if (!gsiInit) {
+      google.accounts.id.initialize({
+        client_id: cid,
+        ux_mode: 'popup',
+        itp_support: true,
+        auto_select: false,
+        use_fedcm_for_button: true,
+        callback: async resp => {
+          const msg = await signInWithToken(resp && resp.credential);
+          if (msg && gsiOnErr) gsiOnErr(msg);
+        }
+      });
+      gsiInit = true;
+    }
+    box.innerHTML = '';
+    const dark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const w = Math.min(400, Math.max(200, Math.floor(box.clientWidth || 260)));
+    try {
+      google.accounts.id.renderButton(box, {
+        type: 'standard',
+        theme: dark ? 'filled_black' : 'outline',
+        size: 'large',
+        text: 'signin_with',
+        shape: 'pill',
+        locale: 'zh_TW',
+        logo_alignment: 'center',
+        width: w
+      });
+    } catch { return false; }
+    return box.childElementCount > 0;
+  }
   async function signIn() {
     const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
-    // 網站放 GitHub Pages：手機電腦都用彈出視窗登入（跳轉登入在別的網域會被 Safari 擋）
+    // 備援：舊版彈出視窗登入（Google 官方元件載不進來或使用者切換時用）
     try { await auth.signInWithPopup(p); return ''; }
     catch (e) { return signInWhy(e); }
   }
   /* 登出時清掉這台裝置存著的資料，別人用同一台才看不到 */
   async function signOut() {
     const uid = user && user.uid; run++; stopAll();
+    try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch { }
     await auth.signOut();
     if (uid) Object.keys(localStorage).filter(k => /^es-(sync|psync|plsync|dsync):/.test(k) && k.includes(':' + uid + ':') || k === 'es-order:' + uid).forEach(k => mem.del(k));
     try { await fs.terminate(); await fs.clearPersistence(); } catch { }
@@ -519,7 +584,7 @@ window.Store = (() => {
 
   return {
     start, open, createGroup, saveGroup, rebase, saveOrder, importAll, savePerson, addPeople, saveEntry, savePlan, saveDue, runPlan, addLog, readLog, dropGroup, reviveGroup, purgeGroup, handOver, makeInvite, dropInvite, inviteInfo, join, claimByInvite,
-    requestClaim, approve, unlink, setRole, kick, leave, moveLocal, signIn, signOut, enterLocal, leaveLocal, localCount, clearLocal,
+    requestClaim, approve, unlink, setRole, kick, leave, moveLocal, signIn, signInWithToken, mountGoogleBtn, gsiClientId, signOut, enterLocal, leaveLocal, localCount, clearLocal,
     me, cloudReady, get local() { return local; }, get old14() { return old14; }, get pending() { return waiting; }, get kept() { return kept; }, get order() { return order; }, group: gid => groups.get(gid)
   };
 })();

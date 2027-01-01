@@ -5,8 +5,8 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.5.1';
-  const BUILT = '2027-01-01 13:08'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
+  const VERSION = '1.5.2';
+  const BUILT = '2027-01-01 18:11'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -192,7 +192,7 @@
     const v = $('#view');
     st.form = late = false;
     if (st.auth === 'loading' || st.auth == null) { chrome('分得清', false); v.innerHTML = '<div class="hero"><p class="muted">載入中…</p></div>'; return; }
-    if (st.auth === 'out') { chrome('分得清', false); v.innerHTML = loginHtml(); return; }
+    if (st.auth === 'out') { chrome('分得清', false); v.innerHTML = loginHtml(); mountGsi(); return; }
     if (st.join) { chrome('加入群組', false); v.innerHTML = joinHtml(); return; }
     if (!st.gid && st.sys) { chrome('系統設定', true, true); v.innerHTML = sysHtml(); return; }
     if (!st.gid) { chrome('分得清', false); v.innerHTML = homeHtml(); keepFocus(); return; }
@@ -237,12 +237,24 @@
         + (app === 'LINE' ? '<a class="btn primary block" href="' + esc(location.origin + location.pathname + '?openExternalBrowser=1&r=' + Date.now() + location.hash) + '">用瀏覽器打開</a>' : '')
         + '<button class="btn block" data-act="copy-url">複製' + (inv ? '邀請連結' : '網址') + '</button><p class="small" style="margin:8px 0 0">複製後打開 Safari 或 Chrome，貼到最上面的網址列。</p></div>' : '')
       + '<div class="card tape">'
-      + (cloud ? '<button class="btn primary block" data-act="signin">用 Google 登入</button><p class="muted small">登入後資料跟著帳號走，換手機也在；可以邀請朋友一起記。</p>'
+      + (cloud ? '<div id="g-btn" class="g-btn"></div><button class="btn primary block" data-act="signin" id="g-fb">用 Google 登入</button><p class="muted small">登入後資料跟著帳號走，換手機也在；可以邀請朋友一起記。</p><p id="g-alt-slot" class="muted small hidden" style="text-align:center;margin:4px 0 0"></p>'
         : st.info.noSdk ? '<p class="muted small">目前連不到 Google 登入元件（可能是沒有網路或被網路擋住了）。檢查網路後重新整理即可登入，或先用本機模式。</p><button class="btn block" data-act="reload">重新整理再試</button>'
         : '<p class="muted small">這個網站還沒接上雲端資料庫，目前只能用本機模式。</p>')
       + (st.info.msg ? '<p class="err">' + esc(st.info.msg) + '</p>' : '')
       + (inv ? '' : '<button class="btn block" data-act="local" style="margin-top:8px">先在這台試用（本機模式）</button><p class="muted small">本機模式不用登入，資料只存在這台裝置的瀏覽器，不能邀請別人；之後登入可以搬進帳號。' + (shortKeep() ? '這台的瀏覽器超過 7 天沒打開這個網站，就會自動清掉，只適合先試試看。' : '') + '</p>')
       + '</div><p class="muted small" style="text-align:center">v' + VERSION + '</p>';
+  }
+  function mountGsi() {
+    if (inApp() || !S.mountGoogleBtn || !S.gsiClientId || !S.gsiClientId()) return;
+    const box = $('#g-btn'), fb = $('#g-fb'), slot = $('#g-alt-slot');
+    if (!box || !fb || !slot) return;
+    S.mountGoogleBtn(box, msg => { if (msg) { st.info.msg = msg; render(); } }).then(ok => {
+      if (!ok || !box.isConnected || !fb.isConnected || !slot.isConnected) return;
+      fb.className = 'linkbtn';
+      fb.textContent = '改用傳統視窗登入';
+      slot.appendChild(fb);
+      slot.classList.remove('hidden');
+    }).catch(() => { });
   }
 
   /* 首頁群組的順序：自己排過的照排；還沒排進去的（新建、剛加入）放最上面，新的在前 */
@@ -330,7 +342,7 @@
   /* 只重畫清單，不動搜尋框（打字才不會被打斷） */
   const redrawList = () => { const x = $('#elist'); if (x) x.innerHTML = listHtml(); };
   function entryRow(e, mine) {
-    const c = cur(), soon = L.isFuture(e), ef = mine && !soon ? L.effect(e, c)[mine.id] || 0 : null, bad = L.check(e, D().allPeople);
+    const c = cur(), soon = L.isFuture(e), bad = L.check(e, D().allPeople), ef = mine && !soon && !bad ? L.effect(e, c)[mine.id] || 0 : null;
     const who = Object.keys(e.payers || {}).filter(k => L.num(e.payers[k]) > 0);
     let icon, title, sub;
     if (e.kind === 'transfer') { icon = '<div class="ico tr">⇄</div>'; title = pname(who[0]) + ' → ' + pname(Object.keys(e.split.parts)[0]); sub = e.title || '還錢'; }
@@ -342,7 +354,7 @@
     const stale = e.bc && e.bc !== c;
     const tags = (bad ? ' <span class="pill warn">要修正</span>' : stale ? ' <span class="pill warn">要確認匯率</span>' : '') + (soon ? ' <span class="pill wait">預定</span>' : '') + (e.plan ? ' <span class="pill">固定</span>' : '') + (e.split && e.split.items ? ' <span class="pill">逐項</span>' : '');
     return '<li class="tap" tabindex="0" role="button" data-act="edit" data-id="' + esc(e.id) + '">' + icon + '<div class="grow"><div>' + esc(title) + tags + '</div><div class="muted small">' + esc(sub) + '</div>' + (e.note ? '<div class="muted small cut">' + esc(e.note) + '</div>' : '') + '</div>'
-      + '<div class="amt"><div>' + L.money(L.baseCents(e, c), c) + '</div>' + orig + (ef ? '<div class="small ' + (ef > 0 ? 'pos' : 'neg') + '">我 ' + L.money(ef, c, true) + '</div>' : '') + '</div></li>';
+      + '<div class="amt"><div>' + (bad ? '—' : L.money(L.baseCents(e, c), c)) + '</div>' + orig + (ef ? '<div class="small ' + (ef > 0 ? 'pos' : 'neg') + '">我 ' + L.money(ef, c, true) + '</div>' : '') + '</div></li>';
   }
   /* 還沒對上名字的人：選名字或新增自己 */
   function claimHtml(noAdd) {
@@ -517,9 +529,8 @@
       return reset('更新失敗，保留原本的離線資料，稍後再試');
     }
     try {
-      const t = Date.now();
-      // 退回路徑：先預抓核心檔案刷掉瀏覽器 HTTP 快取，全部成功才清快取與反註冊
-      await Promise.all(CORE.map(async f => { const r = await fetch(siteUrl() + f + '?t=' + t, { cache: 'reload' }); if (!r.ok) throw new Error(String(r.status)); }));
+      // 退回路徑：先預抓核心檔案刷掉瀏覽器 HTTP 快取，並繞過 SW 快取；全部成功才清快取與反註冊
+      await Promise.all(CORE.map(async f => { const r = await fetch(new URL(f, siteUrl()).href, { cache: 'reload', headers: { 'X-SW-Bypass': '1' } }); if (!r.ok) throw new Error(String(r.status)); }));
       if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith('es-')).map(k => caches.delete(k))); }
       if (reg) await reg.unregister();
       location.reload();
@@ -1045,7 +1056,8 @@
 
   /* ---------- 最近刪除 ---------- */
   function reviveEntry(gid, x) {
-    const { id, deleted, delBy, delAt, ...back } = x, c = cur();
+    const { id, deleted, delBy, delAt, ...back } = x;
+    const g = (S.group && S.group(gid)) || st.groups.find(y => y.id === gid) || (st.gid === gid && D().group), c = (g && g.currency) || cur();
     let msg = '已救回「' + (x.title || L.KINDS[x.kind]) + '」', ms;
     if (back.bc && back.bc !== c) {
       if ((back.currency || c) === c) { delete back.base; back.rate = 1; back.bc = c; }

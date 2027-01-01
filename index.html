@@ -2,8 +2,8 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://cdn.jsdelivr.net https://www.gstatic.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'">
-<meta name="referrer" content="same-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseapp.com https://cdn.jsdelivr.net https://www.gstatic.com https://accounts.google.com/gsi/; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; worker-src 'self'; manifest-src 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>分得清</title>
 <meta name="description" content="多人分帳：記帳、多幣別、結算、匯出 Excel">
@@ -157,6 +157,9 @@ details.card[open]>summary::before{content:'▾'}
 .chip{border:1.5px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;min-height:38px;cursor:pointer;color:inherit;font:inherit}
 .chip.on{background:var(--hi);color:var(--on-hi);border-color:var(--hi-ink);font-weight:700}
 .steps{padding-left:22px;margin:8px 0}.steps li{margin:8px 0}
+.g-btn{display:flex;justify-content:center;min-height:44px;margin:0 0 6px}
+.g-btn:empty{display:none}
+.linkbtn{background:none;border:0;color:var(--blue-text);text-decoration:underline;cursor:pointer;padding:4px 8px;font-size:inherit}
 .hidden{display:none!important}
 </style>
 </head>
