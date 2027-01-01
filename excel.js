@@ -5,12 +5,14 @@
   'use strict';
   const L = root.L || require('./logic.js');
   const LIB = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+  const SRI = 'sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz';
 
   function load() {
     if (root.ExcelJS) return Promise.resolve(root.ExcelJS);
     return new Promise((res, rej) => {
       const s = document.createElement('script');
-      s.src = LIB; s.onload = () => res(root.ExcelJS); s.onerror = () => rej(new Error('連不到 Excel 元件，請檢查網路後再試一次。'));
+      s.src = LIB; s.integrity = SRI; s.crossOrigin = 'anonymous';
+      s.onload = () => res(root.ExcelJS); s.onerror = () => rej(new Error('連不到 Excel 元件，請檢查網路後再試一次。'));
       document.head.append(s);
     });
   }

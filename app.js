@@ -5,8 +5,8 @@
    #join/<群組>/<碼>   邀請連結 */
 (() => {
   'use strict';
-  const VERSION = '1.5.0';
-  const BUILT = '2027-01-01 11:55'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
+  const VERSION = '1.5.1';
+  const BUILT = '2027-01-01 13:08'; // 上架時間（台灣時間到分鐘），上架工具 tools/pages/publish.sh 會填；空的＝還沒上架的開發版
   const L = window.L, S = window.Store, X = window.X;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -117,6 +117,7 @@
   const cur = () => (D().group && D().group.currency) || 'TWD';
   const meId = () => S.me().uid;
   const mePerson = () => D().people.find(p => p.uid && p.uid === meId());
+  const meClaim = () => D().people.find(p => p.claim && p.claim === meId());
   const isAdmin = () => S.local || (D().group && D().group.access && D().group.access[meId()] === 'admin');
   const pname = id => { const p = D().allPeople.find(x => x.id === id); return p ? p.name : '（已刪除）'; };
   const catName = id => { const c = ((D().group || {}).cats || []).find(x => x.id === id); return c ? c.name : '其他'; };
@@ -237,6 +238,7 @@
         + '<button class="btn block" data-act="copy-url">複製' + (inv ? '邀請連結' : '網址') + '</button><p class="small" style="margin:8px 0 0">複製後打開 Safari 或 Chrome，貼到最上面的網址列。</p></div>' : '')
       + '<div class="card tape">'
       + (cloud ? '<button class="btn primary block" data-act="signin">用 Google 登入</button><p class="muted small">登入後資料跟著帳號走，換手機也在；可以邀請朋友一起記。</p>'
+        : st.info.noSdk ? '<p class="muted small">目前連不到 Google 登入元件（可能是沒有網路或被網路擋住了）。檢查網路後重新整理即可登入，或先用本機模式。</p><button class="btn block" data-act="reload">重新整理再試</button>'
         : '<p class="muted small">這個網站還沒接上雲端資料庫，目前只能用本機模式。</p>')
       + (st.info.msg ? '<p class="err">' + esc(st.info.msg) + '</p>' : '')
       + (inv ? '' : '<button class="btn block" data-act="local" style="margin-top:8px">先在這台試用（本機模式）</button><p class="muted small">本機模式不用登入，資料只存在這台裝置的瀏覽器，不能邀請別人；之後登入可以搬進帳號。' + (shortKeep() ? '這台的瀏覽器超過 7 天沒打開這個網站，就會自動清掉，只適合先試試看。' : '') + '</p>')
@@ -280,7 +282,8 @@
 
   /* 成員和帳目還沒拿到時先寫載入中，不然會像是帳不見了 */
   const waiting = () => D().ready ? '' : '<div class="card"><p class="muted">' + (st.link ? '載入中…' : '連不上資料庫，還看不到帳目。連上後會自動出現。') + '</p></div>';
-  const binCount = () => (D().bin || []).length + D().allPeople.filter(p => p.deleted).length;
+  const binPeople = () => D().allPeople.filter(p => p.deleted && (isAdmin() || isMine(p)));
+  const binCount = () => (D().bin || []).length + binPeople().length;
 
   /* 帳目分頁 */
   function entriesHtml() {
@@ -298,7 +301,7 @@
     if (next && d.people.length > 1 && canEdit()) h += '<p class="small" style="margin:8px 0 0">下一筆建議由 <b>' + esc(pname(next)) + '</b> 付（目前欠最多）</p>';
     h += '</div>';
     if (!d.people.length) return h + '<div class="card"><p>' + (canEdit() ? '先到「成員」加入一起分帳的人。</p><button class="btn" data-act="tab" data-tab="people">加成員</button>' : '還沒有成員。</p>') + '</div>';
-    const bin = binCount() ? '<p style="text-align:center"><button class="btn sm" data-act="bin">最近刪除（' + binCount() + '）</button></p>' : '';
+    const bin = canEdit() && binCount() ? '<p style="text-align:center"><button class="btn sm" data-act="bin">最近刪除（' + binCount() + '）</button></p>' : '';
     if (!d.entries.length) return h + '<div class="card"><p class="muted">還沒有帳目。' + (canEdit() ? '按右下角「記一筆」開始。' : '') + '</p></div>' + bin;
     return h + filterHtml() + '<div id="elist">' + listHtml() + '</div>' + bin;
   }
@@ -372,7 +375,7 @@
     if (cash < 0) h += '<p class="small neg">公費不夠付，先墊錢的人要從公費拿回來。</p>';
     const dues = d.dues || [];
     if (dues.length) h += '<ul class="list">' + dues.map(x => {
-      const paid = L.duePaid(x.id, d.entries, fid, c), who = (x.who || []).filter(id => d.allPeople.some(p => p.id === id)), need = Math.round(L.num(x.amount) * 100);
+      const paid = L.duePaid(x.id, live(), fid, c), who = (x.who || []).filter(id => d.allPeople.some(p => p.id === id)), need = Math.round(L.num(x.amount) * 100);
       const done = who.filter(id => (paid[id] || 0) >= need).length;
       return '<li class="tap" tabindex="0" role="button" data-act="due" data-id="' + esc(x.id) + '"><div class="grow">' + esc(x.name) + '<div class="muted small">每人 ' + L.money(need, c) + '・已繳 ' + done + '／' + who.length + ' 人</div></div><span class="muted">›</span></li>';
     }).join('') + '</ul>';
@@ -421,7 +424,7 @@
     if (waiting() && !D().people.length) return waiting();
     const d = D(), adm = isAdmin(), g = d.group;
     const addBtns = !canEdit() ? '' : adm ? '<button class="btn sm" data-act="bulk">貼上名單</button><button class="btn sm primary" data-act="add-person">＋ 新增</button>'
-      : !mePerson() ? '<button class="btn sm primary" data-act="add-me">＋ 新增我</button>' : '';
+      : !mePerson() && !meClaim() ? '<button class="btn sm primary" data-act="add-me">＋ 新增我</button>' : '';
     let h = claimHtml(!adm) + '<div class="card tape"><div class="row"><h2 class="grow">成員（' + d.people.length + '）</h2>' + addBtns + '</div><ul class="list">';
     for (const p of d.people) {
       const tag = p.fund ? '<span class="pill">公費</span>' : p.uid ? (p.uid === meId() ? '<span class="pill">我</span>' : '<span class="pill">已登入</span>') : p.claim ? '<span class="pill wait">申請中</span>' : '';
@@ -483,23 +486,44 @@
     if (!c.fail && c.v !== VERSION && swReg) swReg.update().catch(() => { }); // 讓手機先在背景下載新版
     return c;
   }
-  /* 手動更新：有新版就換；沒有的話清掉手機存的網站檔案、重新註冊，再重新整理（卡在舊版也救得回來） */
+  /* 手動更新：有新版時先確認 sw.js 已發布完再換；同版改請 SW 原子性重新抓取網站檔案，不中斷離線能力 */
+  const CORE = ['./', 'index.html', 'firebase-config.js', 'logic.js', 'excel.js', 'store.js', 'drag-sort.js', 'drag-sort.css', 'app.js'];
   async function forceUpdate(b) {
     if (navigator.onLine === false) return toast('現在沒有網路，連上後再更新');
+    const reset = msg => { b.disabled = false; b.textContent = '手動更新'; if (msg) toast(msg); };
     b.disabled = true; b.textContent = '更新中…';
     const c = await checkUpdate();
-    if (c.fail) { b.disabled = false; b.textContent = '手動更新'; return toast('連不上網站，現在更新不了，等一下再試'); }
+    if (c.fail) return reset('連不上網站，現在更新不了，等一下再試');
     const reg = swReg, sw = navigator.serviceWorker;
-    try {
-      if (reg && sw && sw.controller && c.v !== VERSION) {
+    if (reg && sw && sw.controller && c.v !== VERSION) {
+      let swText = '';
+      try { const r = await fetch(siteUrl() + 'sw.js?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) swText = await r.text(); } catch { }
+      if (!swText.includes("NAME = 'es-" + c.v + "'")) return reset('新版還在發布中，等一下再按一次手動更新');
+      try {
         await reg.update().catch(() => { });
         const i = reg.installing, w = reg.waiting || (i && await new Promise(res => { const f = () => { if (i.state === 'installed') res(i); else if (i.state === 'redundant') res(null); }; i.addEventListener('statechange', f); f(); setTimeout(() => res(null), 30000); }));
         if (w) { w.postMessage('skip'); return; } // 換好會自己重新整理
-      }
+      } catch { }
+    } else if (reg && sw && sw.controller && c.v === VERSION) {
+      const ok = await new Promise(res => {
+        let done = false;
+        const fin = v => { if (!done) { done = true; res(v); } };
+        const ch = new MessageChannel();
+        ch.port1.onmessage = ev => fin(!!(ev.data && ev.data.ok));
+        setTimeout(() => fin(false), 15000);
+        try { sw.controller.postMessage({ type: 'refresh' }, [ch.port2]); } catch { fin(false); }
+      });
+      if (ok) { location.reload(); return; }
+      return reset('更新失敗，保留原本的離線資料，稍後再試');
+    }
+    try {
+      const t = Date.now();
+      // 退回路徑：先預抓核心檔案刷掉瀏覽器 HTTP 快取，全部成功才清快取與反註冊
+      await Promise.all(CORE.map(async f => { const r = await fetch(siteUrl() + f + '?t=' + t, { cache: 'reload' }); if (!r.ok) throw new Error(String(r.status)); }));
       if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith('es-')).map(k => caches.delete(k))); }
       if (reg) await reg.unregister();
-    } catch { }
-    location.reload();
+      location.reload();
+    } catch { reset('連不上網站，保留原本的離線資料，稍後再試'); }
   }
   function settingsHtml() {
     const d = D(), g = d.group, adm = isAdmin(), curs = g.curs || [], ed = canEdit(), ga = adm && ed;
@@ -957,11 +981,11 @@
   }
   function dueView(id) {
     const d = D(), c = cur(), fid = fundId(), x = (d.dues || []).find(q => q.id === id); if (!x) return;
-    const paid = L.duePaid(x.id, d.entries, fid, c), need = Math.round(L.num(x.amount) * 100);
+    const paid = L.duePaid(x.id, live(), fid, c), need = Math.round(L.num(x.amount) * 100);
     const rows = (x.who || []).map(pid => d.allPeople.find(p => p.id === pid)).filter(Boolean);
     const st3 = p => (paid[p.id] || 0) >= need ? 2 : (paid[p.id] || 0) > 0 ? 1 : 0;
-    const done = rows.filter(p => st3(p) === 2).length;
-    const el = sheet('<h2>' + esc(x.name) + '</h2><p class="muted small">每人 ' + L.money(need, c) + ' ' + esc(c) + '・已繳 ' + done + '／' + rows.length + ' 人・收到 ' + L.money(Object.values(paid).reduce((a, b) => a + b, 0), c) + '</p><ul class="list">'
+    const done = rows.filter(p => st3(p) === 2).length, soon = d.entries.some(e => L.isFuture(e) && e.due === x.id);
+    const el = sheet('<h2>' + esc(x.name) + '</h2><p class="muted small">每人 ' + L.money(need, c) + ' ' + esc(c) + '・已繳 ' + done + '／' + rows.length + ' 人・收到 ' + L.money(Object.values(paid).reduce((a, b) => a + b, 0), c) + (soon ? '（「預定」的繳費到那天才算已繳。）' : '') + '</p><ul class="list">'
       + rows.sort((a, b) => st3(a) - st3(b)).map(p => { const s = st3(p), left = need - (paid[p.id] || 0); return '<li><div class="grow">' + esc(p.name) + (p.deleted ? ' <span class="pill warn">已刪除</span>' : '') + '<div class="muted small">' + (s === 2 ? '已繳' : s === 1 ? '繳了 ' + L.money(paid[p.id], c) + '，還差 ' + L.money(left, c) : '未繳') + '</div></div>'
         + (s < 2 && canEdit() && !p.deleted ? '<button class="btn sm" data-pay="' + esc(p.id) + '" data-left="' + left + '">記繳費</button>' : s === 2 ? '<span class="pill">已繳</span>' : '') + '</li>'; }).join('')
       + '</ul><p class="muted small">繳費記成「轉給' + esc(pname(fid)) + '」的轉帳；分次繳也可以，繳滿才算已繳。</p><div class="actions">' + (isAdmin() && canEdit() ? '<button class="btn" data-x="edit">修改</button>' : '') + '<button class="btn primary" data-x="close">關閉</button></div>');
@@ -1020,9 +1044,17 @@
   }
 
   /* ---------- 最近刪除 ---------- */
-  function reviveEntry(gid, x) { const { id, deleted, delBy, delAt, ...back } = x; return run(S.saveEntry(gid, id, back), '已救回「' + (x.title || L.KINDS[x.kind]) + '」').then(() => addLog({ k: 'entry', id, n: x.title || L.KINDS[x.kind], a: '救回' })); }
+  function reviveEntry(gid, x) {
+    const { id, deleted, delBy, delAt, ...back } = x, c = cur();
+    let msg = '已救回「' + (x.title || L.KINDS[x.kind]) + '」', ms;
+    if (back.bc && back.bc !== c) {
+      if ((back.currency || c) === c) { delete back.base; back.rate = 1; back.bc = c; }
+      else { delete back.base; back.rate = 0; msg = '已救回「' + (x.title || L.KINDS[x.kind]) + '」，因群組主幣別已變更，請點開補填匯率才會算進結餘'; ms = 8000; }
+    }
+    return run(S.saveEntry(gid, id, back)).then(() => { toast(msg, '', null, ms); addLog({ k: 'entry', id, n: x.title || L.KINDS[x.kind], a: '救回' }); });
+  }
   function binSheet() {
-    const d = D(), c = cur(), gid = st.gid, adm = isAdmin(), gone = d.allPeople.filter(p => p.deleted && (adm || isMine(p))), bin = d.bin || [];
+    const d = D(), c = cur(), gid = st.gid, adm = isAdmin(), gone = binPeople(), bin = d.bin || [];
     const el = sheet('<h2>最近刪除</h2>'
       + (bin.length ? '<div class="card"><h2>帳目</h2><ul class="list">' + bin.slice(0, 100).map(x => '<li><div class="grow">' + esc(x.title || L.KINDS[x.kind]) + '　' + L.plain(x.amount, x.currency || c) + ' ' + esc(x.currency || c) + '<div class="muted small">' + esc(x.date || '') + (x.delAt ? '・' + esc(acctName(x.delBy) || '有人') + ' ' + when(x.delAt) + ' 刪的' : '') + '</div></div><button class="btn sm" data-e="' + esc(x.id) + '">救回</button></li>').join('') + '</ul></div>' : '')
       + (gone.length ? '<div class="card"><h2>成員</h2><ul class="list">' + gone.map(p => '<li><div class="grow">' + esc(p.name) + '</div><button class="btn sm" data-p="' + esc(p.id) + '">救回</button></li>').join('') + '</ul></div>' : '')
@@ -1052,7 +1084,10 @@
     }
     if (!p && id) return;
     if (p && !canManage(p)) return viewPerson(p);
+    const usedEntry = o => (o.payers && L.num(o.payers[p.id]) > 0) || (o.split && o.split.parts && L.num(o.split.parts[p.id]) > 0) || (o.split && o.split.items && o.split.items.some(it => it.parts && L.num(it.parts[p.id]) > 0));
     const inUse = k => d.entries.some(e => (e.payers && L.num(e.payers[k]) > 0) || (e.split && e.split.parts && L.num(e.split.parts[k]) > 0)), used = p && inUse(p.id);
+    const inPlans = p ? (d.plans || []).filter(pl => !pl.stop && !pl.deleted && usedEntry(pl.tpl || {})) : [];
+    const inDues = p ? (d.dues || []).filter(du => !du.deleted && (du.who || []).includes(p.id)) : [];
     const el = sheet('<h2>' + (p ? '修改成員' : '新增成員') + '</h2><label class="f"><span>名字</span><input type="text" id="p-name" maxlength="40" value="' + esc(p ? p.name : '') + '"></label>'
       + (p && p.fund ? '<p class="muted small">這是公費模式的「公費」，可以改名字；要拿掉的話，到「設定」關閉公費模式。</p><input type="hidden" id="p-share" value="1">' : '<label class="f"><span>預設份數</span><input type="text" id="p-share" inputmode="decimal" value="' + esc(p ? (p.share || 1) : 1) + '"></label>')
       + (p && p.uid && !S.local ? '<p class="muted small">已對上帳號：' + esc(p.acct || '') + '</p>' + (adm || p.uid === meId() ? '<button class="btn sm" data-x="unlink">' + (p.uid === meId() ? '這不是我（取消對上）' : '解除對上的帳號') + '</button>' : '') : '')
@@ -1065,7 +1100,9 @@
       if (x === 'del') {
         if (p.uid && !adm && p.uid !== meId()) { err.textContent = '已經對上帳號的成員，只有管理員能刪。'; return; }
         const back = '刪錯了可以到「設定 > 最近刪除」救回' + (isMine(p) ? '，或再按一次「新增我」找回同一位' : '') + '。';
-        if (!(await confirmBox(used ? '「' + p.name + '」有出現在帳目裡。刪掉後名字會從清單拿掉，但舊帳目和結餘照算，結算頁會顯示成「已刪除」。' + back + '確定刪除？' : '確定刪除「' + p.name + '」？' + back, '刪除', true))) return;
+        const more = (inPlans.length ? '\n進行中的固定支出（' + inPlans.map(pl => (pl.tpl || {}).title || '固定支出').join('、') + '）還有用到這位，刪掉後之後自動記的帳還是會記在已刪除的他身上。' : '')
+          + (inDues.length ? '\n收費項目（' + inDues.map(du => du.name || '收費項目').join('、') + '）還有列入這位。' : '');
+        if (!(await confirmBox((used ? '「' + p.name + '」有出現在帳目裡。刪掉後名字會從清單拿掉，但舊帳目和結餘照算，結算頁會顯示成「已刪除」。' + back + '確定刪除？' : '確定刪除「' + p.name + '」？' + back) + more, '刪除', true))) return;
         closeSheet();
         await run(S.savePerson(gid, p.id, { deleted: true }));
         addLog({ k: 'person', id: p.id, n: p.name, a: '刪除' });
@@ -1090,18 +1127,23 @@
 
   /* v1.5：看得到、改不了的成員（僅檢視，或不是自己新增的那一位）；還沒對上名字的人可以在這裡申請「這是我」 */
   function viewPerson(p) {
-    const me = S.local ? '' : meId(), free = !p.uid && !p.claim && !p.fund;
+    const me = S.local ? '' : meId(), free = !p.uid && !p.claim && !p.fund, asked = S.local ? null : meClaim();
     const why = !canEdit() ? roWhy() : p.id === selfPid() && p.uid && p.uid !== me ? '這位已經對上別人的帳號，只有管理員能改名字、份數或刪除。' : '這位不是你新增的，只有管理員能改名字、份數或刪除。';
-    const btns = (!S.local && !archived() && free && !mePerson() ? '<button class="btn primary" data-x="claim">這是我（申請對上）</button>' : '')
+    const btns = (!S.local && !archived() && free && !mePerson() && !asked ? '<button class="btn primary" data-x="claim">這是我（申請對上）</button>' : '')
       + (!S.local && p.claim === me ? '<button class="btn" data-x="claim-cancel">取消申請</button>' : '')
-      + (!S.local && canEdit() && p.uid === me ? '<button class="btn" data-x="unlink">這不是我（取消對上）</button>' : '');
+      + (!S.local && !archived() && p.uid === me ? '<button class="btn" data-x="unlink">這不是我（取消對上）</button>' : '');
+    const hint = free && !mePerson() && !S.local ? (asked ? '<p class="muted small">你已經申請認領「' + esc(asked.name) + '」，請先取消原本的申請再改選。</p>' : '<p class="muted small">申請後要等管理員同意才會對上。</p>') : '';
     const el = sheet('<h2>' + esc(p.name) + '</h2><p class="muted small">' + (p.fund ? '公費' : '預設 ' + L.round2(L.num(p.share) || 1) + ' 份') + (p.uid && p.acct ? '・已對上帳號：' + esc(p.acct) : p.claim ? '・有人申請認領中' : '') + '</p>'
-      + (free && !mePerson() && !S.local ? '<p class="muted small">申請後要等管理員同意才會對上。</p>' : '') + '<p class="muted small">' + esc(why) + '</p>'
+      + hint + '<p class="muted small">' + esc(why) + '</p>'
       + '<div class="actions" style="flex-direction:column">' + btns + '<button class="btn" data-x="close">關閉</button></div>');
     el.addEventListener('click', async ev => {
       const x = ev.target.dataset && ev.target.dataset.x; if (!x) return;
       if (x === 'close') return closeSheet();
-      if (x === 'claim') { closeSheet(); return run(S.requestClaim(st.gid, p.id), '已送出申請，等管理員同意'); }
+      if (x === 'claim') {
+        if (mePerson()) return toast('你已經對上「' + mePerson().name + '」了');
+        if (meClaim()) return toast('你已經申請認領「' + meClaim().name + '」，請先取消原本的申請');
+        closeSheet(); return run(S.requestClaim(st.gid, p.id), '已送出申請，等管理員同意');
+      }
       if (x === 'claim-cancel') { closeSheet(); return run(S.requestClaim(st.gid, p.id, true), '已取消'); }
       if (x === 'unlink' && await confirmBox('「' + p.name + '」解除對上的帳號？帳目不會變。', '解除')) { closeSheet(); run(S.unlink(st.gid, p.id), '已解除').then(() => addLog({ k: 'person', id: p.id, n: p.name, a: '解除對上帳號', d: { 帳號: [p.acct || '', ''] } }), () => { }); }
     });
@@ -1115,6 +1157,7 @@
       if (ev.target.dataset && ev.target.dataset.x) return closeSheet();
       const li = ev.target.closest('[data-p]'); if (!li) return;
       const p = free.find(q => q.id === li.dataset.p); if (!p) return;
+      if (D().people.some(q => q.uid === u)) return toast('這個帳號已經對上名字了');
       if (!(await confirmBox('把「' + nm + '」對上「' + p.name + '」？', '對上'))) return;
       closeSheet();
       try { await run(S.savePerson(gid, p.id, { uid: u, acct: nm, claim: null, claimName: null }), '已對上「' + p.name + '」'); } catch { return; }
@@ -1139,8 +1182,8 @@
       ev.target.disabled = true;
       // 以前刪掉、但帳還在的同名成員：救回原本的，帳才接得上
       const used = new Set(L.roster(d.allPeople, d.entries).filter(p => p.deleted).map(p => p.id)), at = Date.now();
-      const list = add.map((name, i) => { const old = d.allPeople.find(p => used.has(p.id) && p.name === name); return old ? [old.id, { deleted: false }] : [L.newId(20), { name, share: 1, uid: null, order: d.people.length + i, at: at + i }]; });
-      try { await run(S.addPeople(gid, list)); closeSheet(); toast('已加入 ' + list.length + ' 人'); addLog({ k: 'person', id: '', n: list.length + ' 人', a: '貼上名單新增', d: { 名字: ['', list.map(([, o]) => o.name).join('、')] } }); } catch { ev.target.disabled = false; }
+      const list = add.map((name, i) => { const old = d.allPeople.find(p => used.has(p.id) && p.name === name); return old ? [old.id, { deleted: false }] : [L.newId(20), { name, share: 1, uid: null, order: d.people.length + i, at: at + i, ...(S.local ? {} : { by: meId() }) }]; });
+      try { await run(S.addPeople(gid, list)); closeSheet(); toast('已加入 ' + list.length + ' 人'); addLog({ k: 'person', id: '', n: list.length + ' 人', a: '貼上名單新增', d: { 名字: ['', add.join('、')] } }); } catch { ev.target.disabled = false; }
     });
     setTimeout(() => el.querySelector('#b-text').focus(), 50);
   }
@@ -1204,11 +1247,11 @@
     setTimeout(() => el.querySelector('#cu-name').focus(), 50);
   }
 
-  /* 有帳目時改主幣別：管理員填「1 舊主幣別＝? 新主幣別」，每筆帳照它換算 */
+  /* 有帳目或公費收費項目時改主幣別：管理員填「1 舊主幣別＝? 新主幣別」，全部照它換算 */
   function rebaseSheet(name, to) {
-    const d = D(), from = d.group.currency, n = d.entries.length;
+    const d = D(), from = d.group.currency, n = d.entries.length, dues = (d.dues || []).filter(x => !x.deleted);
     const r = L.lastRate(d.entries, to, from), guess = r ? L.round6(1 / r) : '';
-    const el = sheet('<h2>主幣別改成 ' + esc(to) + '</h2><p>' + n + ' 筆帳會照下面的匯率，從 ' + esc(from) + ' 換成 ' + esc(to) + '。原幣金額不變；用 ' + esc(to) + ' 記的帳直接用原本的金額。</p>'
+    const el = sheet('<h2>主幣別改成 ' + esc(to) + '</h2><p>' + n + ' 筆帳' + (dues.length ? '（含 ' + dues.length + ' 個公費收費項目）' : '') + '會照下面的匯率，從 ' + esc(from) + ' 換成 ' + esc(to) + '。原幣金額不變；用 ' + esc(to) + ' 記的帳直接用原本的金額。</p>'
       + '<label class="f"><span>匯率：1 ' + esc(from) + ' ＝ ? ' + esc(to) + '</span><input type="text" id="rb-rate" inputmode="decimal" value="' + esc(guess) + '" placeholder="例如 4.8"></label>'
       + (guess ? '<p class="muted small">先帶入最近一筆 ' + esc(to) + ' 帳的匯率，可以改。</p>' : '')
       + '<p class="muted small">換算時請其他人先別記帳；萬一有人離線時記了，那筆會標「要確認匯率」。</p>'
@@ -1219,8 +1262,8 @@
       const k = L.parseAmount(el.querySelector('#rb-rate').value);
       if (!(k > 0)) { el.querySelector('#rb-err').textContent = '匯率要大於 0'; return; }
       ev.target.disabled = true;
-      const items = L.rebase(D().entries, from, to, k);
-      try { await run(S.rebase(st.gid, { name, currency: to }, items)); st.form = false; late = true; closeSheet(); toast('已換成 ' + to + '（' + items.length + ' 筆）'); addLog({ k: 'group', id: st.gid, n: name, a: '改主幣別', d: { 主幣別: [from, to], 換算: ['', '1 ' + from + ' ＝ ' + k + ' ' + to] } }); }
+      const items = L.rebase(D().entries, from, to, k), dueItems = L.rebaseDues(D().dues, to, k);
+      try { await run(S.rebase(st.gid, { name, currency: to }, items, dueItems)); st.form = false; late = true; closeSheet(); toast('已換成 ' + to + '（' + items.length + ' 筆' + (dueItems.length ? '、' + dueItems.length + ' 個收費項目' : '') + '）'); addLog({ k: 'group', id: st.gid, n: name, a: '改主幣別', d: { 主幣別: [from, to], 換算: ['', '1 ' + from + ' ＝ ' + k + ' ' + to] } }); }
       catch { ev.target.disabled = false; }
     });
     setTimeout(() => { const i = el.querySelector('#rb-rate'); if (i) i.focus(); }, 50);
@@ -1406,16 +1449,39 @@
       case 'f-clear': st.f = F0(); render(); break;
       case 'f-more': st.f.n += 150; redrawList(); break;
       case 'bulk': bulkSheet(); break;
+      case 'reload': location.reload(); break;
       case 'approve-all': {
-        const list = d.people.filter(p => p.claim), gid = st.gid;
-        if (!(await confirmBox('同意這 ' + list.length + ' 個人的申請？\n' + list.map(p => (p.claimName || '某個帳號') + ' → ' + p.name).join('\n'), '全部同意'))) break;
-        try { for (const p of list) await run(S.approve(gid, p.id, true)); toast('已同意 ' + list.length + ' 個人'); } catch { }
+        const list = d.people.filter(p => p.claim), gid = st.gid, taken = new Set(d.people.filter(p => p.uid).map(p => p.uid)), ok = [], skip = [];
+        for (const p of list) { if (taken.has(p.claim)) skip.push(p); else { taken.add(p.claim); ok.push(p); } }
+        if (!ok.length) { for (const p of skip) S.approve(gid, p.id, false).catch(() => { }); toast('這些申請的帳號都已經對上名字，已取消重複申請'); break; }
+        const note = skip.length ? '\n（另有 ' + skip.length + ' 筆重複申請會自動取消）' : '';
+        if (!(await confirmBox('同意這 ' + ok.length + ' 個人的申請？\n' + ok.map(p => (p.claimName || '某個帳號') + ' → ' + p.name).join('\n') + note, '全部同意'))) break;
+        try {
+          for (const p of ok) { await run(S.approve(gid, p.id, true)); addLog({ k: 'person', id: p.id, n: p.name, a: '同意認領', d: { 帳號: ['', p.claimName || acctName(p.claim) || ''] } }); }
+          for (const p of skip) S.approve(gid, p.id, false).catch(() => { });
+          toast('已同意 ' + ok.length + ' 個人' + (skip.length ? '，已取消 ' + skip.length + ' 筆重複申請' : ''));
+        } catch { }
         break;
       }
-      case 'claim': run(S.requestClaim(st.gid, id), '已送出申請，等管理員同意'); break;
+      case 'claim': {
+        if (mePerson()) { toast('你已經對上「' + mePerson().name + '」了'); break; }
+        const asked = meClaim();
+        if (asked) { toast('你已經申請認領「' + asked.name + '」，請先取消原本的申請'); break; }
+        run(S.requestClaim(st.gid, id), '已送出申請，等管理員同意'); break;
+      }
       case 'claim-cancel': run(S.requestClaim(st.gid, id, true), '已取消'); break;
       case 'add-me': editPersonSelf(); break;
-      case 'approve': { const p = d.people.find(x => x.id === id); run(S.approve(st.gid, id, true), '已同意').then(() => p && addLog({ k: 'person', id, n: p.name, a: '同意認領', d: { 帳號: ['', p.claimName || acctName(p.claim) || ''] } }), () => { }); break; }
+      case 'approve': {
+        const p = d.people.find(x => x.id === id); if (!p || !p.claim) break;
+        const already = d.people.find(x => x.uid === p.claim && x.id !== id);
+        if (already) { run(S.approve(st.gid, id, false), '「' + (p.claimName || acctName(p.claim) || '這個帳號') + '」已經對上「' + already.name + '」，已取消這筆重複申請'); break; }
+        const gid = st.gid, uid = p.claim;
+        run(S.approve(gid, id, true), '已同意').then(() => {
+          for (const q of D().people.filter(q => q.claim === uid && q.id !== id)) S.approve(gid, q.id, false).catch(() => { });
+          addLog({ k: 'person', id, n: p.name, a: '同意認領', d: { 帳號: ['', p.claimName || acctName(uid) || ''] } });
+        }, () => { });
+        break;
+      }
       case 'deny': run(S.approve(st.gid, id, false), '已拒絕'); break;
       case 'invite-group': shareInvite(null, '加入「' + d.group.name + '」一起分帳'); break;
       case 'invite-person': { const p = d.people.find(x => x.id === id); if (p) shareInvite(id, p.name + '，加入「' + d.group.name + '」一起分帳'); break; }
@@ -1425,7 +1491,7 @@
         const name = $('#g-name').value.trim(), currency = $('#g-cur').value;
         if (!name) return toast('要填名稱');
         const dd = diffObj({ 名稱: d.group.name, 主幣別: d.group.currency }, { 名稱: name, 主幣別: currency });
-        if (currency === d.group.currency || !d.entries.length) { run(S.saveGroup(st.gid, { name, currency }), '已儲存').then(() => { st.form = false; if (late && !sheetEl()) render(); if (Object.keys(dd).length) addLog({ k: 'group', id: st.gid, n: name, a: '修改', d: dd }); }, () => { }); break; }
+        if (currency === d.group.currency || (!d.entries.length && !(d.dues || []).some(x => !x.deleted))) { run(S.saveGroup(st.gid, { name, currency }), '已儲存').then(() => { st.form = false; if (late && !sheetEl()) render(); if (Object.keys(dd).length) addLog({ k: 'group', id: st.gid, n: name, a: '修改', d: dd }); }, () => { }); break; }
         rebaseSheet(name, currency); break;
       }
       case 'cur-add': editCur(); break;
@@ -1584,6 +1650,7 @@
   function editPersonSelf() {
     const d = D(), me = meId(), pid = selfPid(), ex = d.allPeople.find(p => p.id === pid);
     if (mePerson()) return toast('你已經對上「' + mePerson().name + '」了');
+    if (meClaim()) return toast('你已經申請成為「' + meClaim().name + '」，請先取消申請再新增自己');
     if (ex && ex.uid && ex.uid !== me) return toast('你之前新增的「' + ex.name + '」已經對上別人的帳號，請管理員處理');
     const el = sheet('<h2>' + (ex ? '找回我' : '新增我') + '</h2>' + (ex ? '<p class="muted small">你之前新增過「' + esc(ex.name) + '」，會用回同一位，之前的帳目和結餘都接得上。</p>' : '')
       + '<label class="f"><span>在這個群組裡的名字</span><input type="text" id="s-name" maxlength="40" value="' + esc(ex ? ex.name : S.me().name) + '"></label><p class="muted small">新增後直接對上你的帳號，不用等管理員同意。每個人只能新增自己這一位。</p><div class="err" id="s-err"></div><div class="actions"><button class="btn" data-x="cancel">取消</button><button class="btn primary" data-x="ok">' + (ex ? '找回' : '新增') + '</button></div>');
@@ -1650,16 +1717,30 @@
   new MutationObserver(() => { if (!sheetEl() && late && !st.form) render(); }).observe($('#sheet-root'), { childList: true });
   syncLabel();
 
+  /* 跨日自動刷新「今天」（讓到期的預定帳與固定支出自動更新，不綁在 SW 判斷裡） */
+  let curDay = today();
+  function checkDay() {
+    const t = today();
+    if (t === curDay) return;
+    curDay = t;
+    if (st.auth === 'in' && st.gid && !st.join) redraw();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkDay(); });
+  window.addEventListener('focus', checkDay);
+  window.addEventListener('beforeunload', e => { if (!S.local && st.pending > 0 && !S.kept) { e.preventDefault(); e.returnValue = ''; } });
+
   /* 離線與更新（PWA） */
   if ('serviceWorker' in navigator && !window.SW_OFF) {
     const sw = navigator.serviceWorker;
     let had = !!sw.controller; // 第一次打開時還沒有：裝好後不用重新整理，免得打斷正在登入的人
-    sw.register('sw.js').then(reg => {
+    sw.register('sw.js', { updateViaCache: 'none' }).then(reg => {
       swReg = reg;
       if (navigator.onLine !== false) checkUpdate(); // 打開時記一次「上次檢查」
       const ask = w => { $('#update').style.display = 'block'; $('#update').onclick = () => w.postMessage('skip'); };
       if (reg.waiting && had) reg.waiting.postMessage('skip'); // 上次就下載好的新版：一打開直接換
-      reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && sw.controller) ask(w); }); });
+      const watch = w => { w && w.addEventListener('statechange', () => { if (w.state === 'installed' && sw.controller) ask(w); }); };
+      if (reg.installing) watch(reg.installing);
+      reg.addEventListener('updatefound', () => watch(reg.installing));
       let seen = Date.now();
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - seen > 36e5) { seen = Date.now(); reg.update().catch(() => { }); checkUpdate(); } }); // 放在背景很久的，回來時看有沒有新版
     }).catch(() => { });

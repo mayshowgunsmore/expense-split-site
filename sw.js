@@ -3,7 +3,7 @@
    畫面上按「有新版，點這裡更新」就換；沒按的話，下次打開自動換（app.js 送 'skip'）。
    Google 登入和 Firestore 都不經過這裡；帳目資料由 Firebase 自己存在手機上。
    改了網站檔案一定要把 NAME 的版號加一（和 app.js 的 VERSION 一樣），不然手機會一直用舊的。 */
-const NAME = 'es-1.5.0', VER = NAME.slice(3);
+const NAME = 'es-1.5.1', VER = NAME.slice(3);
 const FB = 'https://www.gstatic.com/firebasejs/13.5.1/';
 const OWN = ['./', 'index.html', 'firebase-config.js', 'logic.js', 'excel.js', 'store.js', 'drag-sort.js', 'drag-sort.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 const LIBS = ['firebase-app-compat.js', 'firebase-auth-compat.js', 'firebase-firestore-compat.js'].map(f => FB + f);
@@ -22,7 +22,28 @@ self.addEventListener('install', e => {
     if (!self.registration.active) await self.skipWaiting();
   })());
 });
-self.addEventListener('message', e => { if (e.data === 'skip') self.skipWaiting(); });
+self.addEventListener('message', e => {
+  if (e.data === 'skip') return self.skipWaiting();
+  if (e.data && e.data.type === 'refresh') {
+    const port = e.ports && e.ports[0];
+    e.waitUntil((async () => {
+      try {
+        const t = Date.now();
+        // 全部先抓成功再統一寫入，避免中途斷網把原本能離線的快取洗壞
+        const list = await Promise.all(OWN.map(async f => {
+          const r = await fetch(new Request(f + '?v=' + VER + '&t=' + t, { cache: 'reload' }));
+          if (!r.ok) throw new Error(f + ' ' + r.status);
+          return [f, r];
+        }));
+        const c = await caches.open(NAME);
+        await Promise.all(list.map(([f, r]) => c.put(f, r)));
+        if (port) port.postMessage({ ok: true });
+      } catch (err) {
+        if (port) port.postMessage({ ok: false, err: String(err && err.message || err) });
+      }
+    })());
+  }
+});
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('es-') && k !== NAME).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });

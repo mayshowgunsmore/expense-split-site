@@ -13,5 +13,9 @@
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "screen-mobile.png", "sizes": "390x844", "type": "image/png", "form_factor": "narrow", "label": "手機帳目清單" },
+    { "src": "screen-desktop.png", "sizes": "1280x720", "type": "image/png", "form_factor": "wide", "label": "電腦版多人分帳畫面" }
   ]
 }

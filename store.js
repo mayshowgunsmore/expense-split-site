@@ -36,12 +36,14 @@ window.Store = (() => {
     if (local) return { uid: LOCAL_UID, name: '我' };
     return user ? { uid: user.uid, name: user.displayName || (user.email || '').split('@')[0] || '我', email: user.email } : { uid: null, name: '' };
   }
+  const hasConfig = () => !!(window.FIREBASE_CONFIG && window.FIREBASE_CONFIG.projectId);
   const cloudReady = () => { const c = window.FIREBASE_CONFIG; return !!(c && c.projectId && window.firebase && firebase.auth && firebase.firestore); };
+  const askPersist = () => { try { if (typeof navigator !== 'undefined' && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); } catch { } };
 
   async function start(hooks) {
     H = hooks || {};
     if (mem.get(MODE) === 'local') return localStart();
-    if (!cloudReady()) return say('out', { cloud: false });
+    if (!cloudReady()) return say('out', { cloud: false, noSdk: hasConfig() });
     firebase.initializeApp(window.FIREBASE_CONFIG);
     auth = firebase.auth(); fs = firebase.firestore();
     const emu = window.FIREBASE_EMULATOR;
@@ -56,6 +58,7 @@ window.Store = (() => {
   async function begin(me_) {
     say('loading');
     kept = await persist;
+    askPersist();
     if (me_ !== run) return;
     say('in', { uid: user.uid });
     groups = new Map();
@@ -227,7 +230,7 @@ window.Store = (() => {
   }
   function localStart() {
     local = true;
-    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); } catch { } // 請瀏覽器空間不夠時別先清掉這裡
+    askPersist(); // 請瀏覽器空間不夠時別先清掉這裡
     say('in', { uid: LOCAL_UID });
     lload(); watchOrder();
     window.addEventListener('storage', e => { if (e.key === MODE) location.reload(); else if (e.key === LKEY) lload(); });
@@ -346,12 +349,16 @@ window.Store = (() => {
     return s.docs.map(d => ({ ...d.data({ serverTimestamps: 'estimate' }), id: d.id, snap: d }));
   }
 
-  /* 改主幣別：群組的主幣別和每一筆換算過的帳一起寫（群組放第一批） */
-  async function rebase(gid, patch, items) {
-    if (local) { lsave(db => { const g = db.groups[gid]; if (!g) return; Object.assign(g.doc, patch); for (const [eid, o] of items) g.entries[eid] = o; }); return; }
-    if (cur && cur.gid === gid) { for (const [eid, o] of items) cur.entries.set(eid, { ...o, id: eid }); emitGroup(); }
-    const g = gref(gid);
-    await writeAll([b => b.update(g, { ...patch, updatedAt: stamp() }), ...items.map(([eid, o]) => b => b.set(g.collection('entries').doc(eid), { ...o, updatedAt: stamp() }))], settle, i => { if (i) undo(gid, 'entries', items[i - 1][0]); });
+  /* 改主幣別：群組的主幣別、每一筆換算過的帳、和公費收費項目一起寫（群組放第一批） */
+  async function rebase(gid, patch, items, dues) {
+    dues = dues || [];
+    if (local) { lsave(db => { const g = db.groups[gid]; if (!g) return; Object.assign(g.doc, patch); for (const [eid, o] of items) g.entries[eid] = o; for (const [did, o] of dues) { if (g.dues && g.dues[did]) Object.assign(g.dues[did], o); } }); return; }
+    const c = here(gid), g = gref(gid), jobs = [], back = [];
+    if (c) { for (const [eid, o] of items) c.entries.set(eid, { ...o, id: eid }); for (const [did, o] of dues) put(c, 'dues', did, o); emitGroup(); }
+    jobs.push(b => b.update(g, { ...patch, updatedAt: stamp() })); back.push(null);
+    for (const [eid, o] of items) { jobs.push(b => b.set(g.collection('entries').doc(eid), { ...o, updatedAt: stamp() })); back.push(['entries', eid]); }
+    for (const [did, o] of dues) { jobs.push(b => b.set(g.collection('dues').doc(did), { ...o, updatedAt: stamp() }, { merge: true })); back.push(['dues', did]); }
+    await writeAll(jobs, settle, i => { if (back[i]) undo(gid, back[i][0], back[i][1]); });
   }
   /* 匯入 Excel（v1.3）：patch＝群組要改的（分類、自訂幣別），people／entries＝[[編號, 內容], …]；
      先寫群組、再寫成員、最後寫帳目，一批 9 份。tick(第幾批, 共幾批) */
@@ -382,7 +389,6 @@ window.Store = (() => {
       let s;
       try { s = await g.collection(name).limit(89).get({ source: 'server' }); }
       catch (e) { if (e && e.code === 'permission-denied' && ['plans', 'dues', 'log'].includes(name)) break; throw e; } // 規則還沒更新到 v1.4：本來就沒有這些資料
-      if (s.empty) break;
       if (s.empty) break;
       const jobs = [...mark, ...s.docs.map(d => b => b.delete(d.ref))];
       if (mark.length) { await writeAll(jobs.splice(0, 9)); mark = []; }
@@ -514,6 +520,6 @@ window.Store = (() => {
   return {
     start, open, createGroup, saveGroup, rebase, saveOrder, importAll, savePerson, addPeople, saveEntry, savePlan, saveDue, runPlan, addLog, readLog, dropGroup, reviveGroup, purgeGroup, handOver, makeInvite, dropInvite, inviteInfo, join, claimByInvite,
     requestClaim, approve, unlink, setRole, kick, leave, moveLocal, signIn, signOut, enterLocal, leaveLocal, localCount, clearLocal,
-    me, cloudReady, get local() { return local; }, get old14() { return old14; }, get pending() { return waiting; }, get order() { return order; }, group: gid => groups.get(gid)
+    me, cloudReady, get local() { return local; }, get old14() { return old14; }, get pending() { return waiting; }, get kept() { return kept; }, get order() { return order; }, group: gid => groups.get(gid)
   };
 })();

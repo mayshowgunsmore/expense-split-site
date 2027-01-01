@@ -285,6 +285,17 @@
     return out;
   }
 
+  /* 改主幣別時同步換算公費收費項目（每人金額，略過已刪除） */
+  function rebaseDues(dues, newCur, k) {
+    const out = [];
+    for (const x of dues || []) {
+      if (!x || x.deleted || !x.id) continue;
+      const a = roundMain(num(x.amount) * num(k), newCur) || 0.01;
+      out.push([x.id, { amount: a }]);
+    }
+    return out;
+  }
+
   /* 幣別的小數位數（日圓、韓元等沒有小數） */
   const NO_DEC = new Set(['JPY', 'KRW', 'VND', 'IDR', 'HUF', 'TWD', 'CLP', 'ISK']);
   const decOf = cur => (NO_DEC.has(cur) ? 0 : 2);
@@ -400,7 +411,7 @@
     return out;
   }
 
-  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, hasBase, baseCents, check, cut, effect, balances, settle, nextPayer, stats, roster, parseNames, find, same, reorder, hash, defaultParts, baseOf, rateOf, roundMain, round6, curList, curLabel, curNameErr, lastRate, rebase, decOf, money, plain, isDate, newId, byDate, round2,
+  const L = { CURRENCIES, CUR_NAME, KINDS, MODES, DEFAULT_CATS, parseAmount, num, alloc, hasBase, baseCents, check, cut, effect, balances, settle, nextPayer, stats, roster, parseNames, find, same, reorder, hash, defaultParts, baseOf, rateOf, roundMain, round6, curList, curLabel, curNameErr, lastRate, rebase, rebaseDues, decOf, money, plain, isDate, newId, byDate, round2,
     today, isFuture, counted, itemize, itemSum, itemErr, occurrences, planEntryId, nextOccur, touches, duePaid };
   if (typeof module !== 'undefined' && module.exports) module.exports = L;
   root.L = L;
